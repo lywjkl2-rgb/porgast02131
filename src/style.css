@@ -1,0 +1,41 @@
+:host { all: initial; }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+.fab, .panel {
+  position: fixed; pointer-events: auto; color: #f3f1f7;
+  font: 13px/1.4 system-ui, "Noto Sans KR", sans-serif;
+}
+.fab {
+  width: 44px; height: 44px; border-radius: 50%; border: 2px solid #f3f1f7; background: #7a2f3a;
+  font-weight: 700; font-size: 15px; padding: 0; touch-action: none; opacity: .85; user-select: none;
+}
+.panel {
+  background: rgba(28, 24, 36, .93); border: 1px solid #6c627c; border-radius: 10px;
+  display: flex; flex-direction: column; overflow: hidden;
+}
+.panel[hidden] { display: none; }
+nav { display: flex; flex: none; border-bottom: 1px solid #4a4257; }
+nav button {
+  flex: 1; min-height: 40px; background: none; border: 0; border-bottom: 2px solid transparent;
+  color: #b9b1c6; font: inherit; padding: 0 4px;
+}
+nav button[aria-selected="true"] { color: #fff; border-bottom-color: #e8808c; font-weight: 700; }
+nav .close { flex: 0 0 44px; font-size: 18px; }
+main { overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 8px 10px 12px; }
+main * { touch-action: pan-y; }
+h3 { margin: 12px 0 4px; font-size: 13px; color: #d9d2e4; }
+h3:first-child { margin-top: 0; }
+p { margin: 4px 0; }
+.muted { color: #b0a8be; font-size: 12px; }
+.warn { color: #ffc46b; }
+.row { padding: 6px 0; border-top: 1px solid #3a3346; }
+main > .row:first-child { border-top: 0; padding-top: 0; }
+.line { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.line > .end { margin-left: auto; text-align: right; font-variant-numeric: tabular-nums; }
+.ko { color: #7fe3a0; font-weight: 700; }
+.maybe { color: #ffd479; font-weight: 700; }
+.t { display: inline-block; border-radius: 4px; padding: 0 5px; font-size: 11px; color: #fff; line-height: 17px; }
+.stepper { display: flex; align-items: center; gap: 10px; margin: 4px 0; }
+.stepper button {
+  width: 40px; height: 36px; border-radius: 8px; border: 1px solid #6c627c; background: #3a3346; color: #fff; font-size: 18px;
+}
+.stepper output { min-width: 48px; text-align: center; font-weight: 700; }

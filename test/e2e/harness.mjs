@@ -1,0 +1,45 @@
+import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
+import { extname, join, normalize } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const require = createRequire(import.meta.url);
+const { chromium, devices } = require("playwright");
+const SCRIPT = fileURLToPath(new URL("../../dist/pokerogue-assistant.user.js", import.meta.url));
+const MIME = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png", ".ttf": "font/ttf", ".svg": "image/svg+xml" };
+
+/** 포켓로그 프로덕션 빌드(dist)를 띄우고 유저스크립트를 document-start에 주입한다. */
+export async function launch(dist, { landscape = false } = {}) {
+  const server = createServer((req, res) => {
+    const path = normalize(decodeURIComponent(new URL(req.url, "http://x").pathname));
+    const file = join(dist, path === "/" ? "index.html" : path);
+    if (!existsSync(file) || !statSync(file).isFile()) return res.writeHead(404).end();
+    res.writeHead(200, { "content-type": MIME[extname(file)] ?? "application/octet-stream" });
+    createReadStream(file).pipe(res);
+  });
+  await new Promise(r => server.listen(0, "127.0.0.1", r));
+  const browser = await chromium.launch();
+  const context = await browser.newContext({ ...devices[landscape ? "Pixel 7 landscape" : "Pixel 7"], locale: "ko-KR", serviceWorkers: "block" });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", e => errors.push(String(e)));
+  page.on("console", m => m.text().includes("[어시스턴트]") && errors.push(m.text()));
+  // 테스트가 게임 상태를 조작·대조하기 위한 별도 훅 (어시스턴트와 다른 속성을 쓴다)
+  await page.addInitScript(() => {
+    Object.defineProperty(Object.prototype, "pendingDestroy", {
+      configurable: true,
+      set(value) {
+        Object.defineProperty(this, "pendingDestroy", { value, writable: true, configurable: true, enumerable: true });
+        if (this.config?.sceneConfig) {
+          delete Object.prototype.pendingDestroy;
+          window.__game = this;
+          Object.defineProperty(window, "__scene", { get: () => this.scene.getScene("battle") });
+        }
+      },
+    });
+  });
+  await page.addInitScript(readFileSync(SCRIPT, "utf8"));
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  return { page, errors, close: async () => { await browser.close(); server.close(); } };
+}
