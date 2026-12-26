@@ -28,8 +28,34 @@
       }
     });
   }
-  function getBattleScene(game2) {
-    const scene = game2?.scene?.getScene?.("battle");
+  function captureRunningGame(onGame, timeoutMs = 1e4) {
+    const original = Object.getOwnPropertyDescriptor(Function.prototype, "call");
+    const { apply } = Reflect;
+    let active = true;
+    const restore = () => {
+      if (active) Object.defineProperty(Function.prototype, "call", original);
+      active = false;
+    };
+    Object.defineProperty(Function.prototype, "call", {
+      ...original,
+      value: function(context, ...args) {
+        if (active) {
+          try {
+            const game = context?.game;
+            if (game?.config && "sceneConfig" in game.config && game.scene?.getScene) {
+              restore();
+              onGame(game);
+            }
+          } catch {
+          }
+        }
+        return apply(this, context, args);
+      }
+    });
+    setTimeout(restore, timeoutMs);
+  }
+  function getBattleScene(game) {
+    const scene = game?.scene?.getScene?.("battle");
     return scene?.gameMode && scene.phaseManager ? scene : null;
   }
 
@@ -784,14 +810,18 @@
   }
 
   // src/main.js
-  var game = null;
-  captureGame((g) => {
-    game = g;
-  });
-  var start = () => mountOverlay(() => getBattleScene(game));
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", start, { once: true });
-  } else {
-    start();
+  if (!document.getElementById("pokerogue-assistant")) {
+    let game = null;
+    const onGame = (g) => {
+      game = g;
+    };
+    const start = () => mountOverlay(() => getBattleScene(game));
+    if (document.readyState === "loading") {
+      captureGame(onGame);
+      document.addEventListener("DOMContentLoaded", start, { once: true });
+    } else {
+      captureRunningGame(onGame);
+      start();
+    }
   }
 })();

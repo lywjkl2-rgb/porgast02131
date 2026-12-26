@@ -9,7 +9,9 @@ assert(dist, "포켓로그 dist 경로가 필요합니다");
 const landscape = process.argv.includes("--landscape");
 const out = new URL("./out/", import.meta.url).pathname;
 mkdirSync(out, { recursive: true });
-const { page, errors, close } = await launch(dist, { landscape });
+// 게임이 켜진 뒤 북마클릿으로 실행하는 경우
+const bookmarklet = process.argv.includes("--bookmarklet");
+const { page, errors, inject, close } = await launch(dist, { landscape, bookmarklet });
 const shot = name => page.screenshot({ path: `${out}${landscape ? "landscape-" : ""}${name}.png` });
 const phase = () => page.evaluate(() => window.__scene?.phaseManager?.getCurrentPhase?.()?.phaseName);
 
@@ -68,6 +70,13 @@ try {
     return `${target.name} / ${target.getAbility().name}`;
   });
 
+  if (bookmarklet) {
+    const nativeCall = await page.evaluateHandle(() => Function.prototype.call);
+    await inject();
+    await inject(); // 두 번 눌러도 하나만 뜬다
+    await page.waitForFunction(call => Function.prototype.call === call, nativeCall, { timeout: 5000 });
+    assert.equal(await page.locator("#pokerogue-assistant").count(), 1);
+  }
   await page.getByRole("button", { name: "어시스턴트 열기" }).tap();
   const panel = page.locator("#pokerogue-assistant main");
   await panel.getByText("의 기술").first().waitFor();

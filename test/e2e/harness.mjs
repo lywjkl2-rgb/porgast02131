@@ -10,7 +10,7 @@ const SCRIPT = fileURLToPath(new URL("../../dist/pokerogue-assistant.user.js", i
 const MIME = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png", ".ttf": "font/ttf", ".svg": "image/svg+xml" };
 
 /** 포켓로그 프로덕션 빌드(dist)를 띄우고 유저스크립트를 document-start에 주입한다. */
-export async function launch(dist, { landscape = false } = {}) {
+export async function launch(dist, { landscape = false, bookmarklet = false } = {}) {
   const server = createServer((req, res) => {
     const path = normalize(decodeURIComponent(new URL(req.url, "http://x").pathname));
     const file = join(dist, path === "/" ? "index.html" : path);
@@ -39,7 +39,8 @@ export async function launch(dist, { landscape = false } = {}) {
       },
     });
   });
-  await page.addInitScript(readFileSync(SCRIPT, "utf8"));
+  const script = readFileSync(SCRIPT, "utf8");
+  if (!bookmarklet) await page.addInitScript(script);
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
-  return { page, errors, close: async () => { await browser.close(); server.close(); } };
+  return { page, errors, inject: () => page.evaluate(script), close: async () => { await browser.close(); server.close(); } };
 }

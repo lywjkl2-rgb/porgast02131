@@ -12,7 +12,17 @@
 | 최종 덱 | 지금 파티로 만들 수 있는 가장 좋은 융합 구성, 겹치는 약점, 공격 범위의 빈틈 |
 | 엔드리스 | 다음 적 토큰·보스 웨이브, 현재 토큰 배율, 피해 감소 토큰을 무시하는 보유 기술 |
 
-## 설치 (안드로이드)
+## 설치 (안드로이드 Chrome)
+
+안드로이드 Chrome은 확장 프로그램을 지원하지 않아 북마크로 실행합니다. 페이지를 새로 열 때마다 한 번씩 눌러야 합니다.
+
+1. 아무 페이지나 북마크에 추가한 뒤 편집해서 이름은 `도우미`, URL은 아래 코드로 바꿉니다.
+   ```
+   javascript:void(fetch('https://raw.githubusercontent.com/lywjkl2-rgb/porgast02131/main/dist/pokerogue-assistant.user.js').then(r=>{if(!r.ok)throw r.status;return r.text()}).then(t=>(0,eval)(t)).catch(e=>alert('어시스턴트 오류: '+e)))
+   ```
+2. <https://pokerogue.net>에서 게임이 켜지면 주소창에 `도우미`를 입력하고, 검색 제안이 아니라 **별표가 붙은 북마크**를 누릅니다.
+
+## 설치 (안드로이드 Firefox, 자동 실행)
 
 1. Firefox를 설치하고 메뉴 → 확장 기능에서 **Violentmonkey** 또는 **Tampermonkey**를 추가합니다.
 2. Firefox에서 [`pokerogue-assistant.user.js`](https://raw.githubusercontent.com/lywjkl2-rgb/porgast02131/main/dist/pokerogue-assistant.user.js)를 열고 설치합니다.
@@ -34,7 +44,7 @@ npm test           # 순수 로직 테스트
 
 # 아래 두 개는 pagefaultgames/pokerogue 체크아웃이 필요합니다.
 test/game/run.sh <pokerogue 경로>            # 예측값과 게임의 실제 계산 결과 대조
-npm run test:e2e -- <pokerogue dist 경로>    # 모바일 화면에서 실제 빌드로 확인 (--landscape 가능)
+npm run test:e2e -- <pokerogue dist 경로>    # 모바일 화면에서 실제 빌드로 확인 (--landscape, --bookmarklet 가능)
 ```
 
 E2E용 dist는 로그인 없이 시작하도록 `VITE_BYPASS_LOGIN=1 VITE_BYPASS_TUTORIAL=1 pnpm exec vite build`로 만들고, `assets` 서브모듈이 포함되어 있어야 합니다. Playwright가 필요합니다.
