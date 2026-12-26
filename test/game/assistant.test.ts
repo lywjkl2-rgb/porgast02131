@@ -1,17 +1,22 @@
 // 포켓로그 저장소 안에서 실행되는 대조 테스트. `test/game/run.sh <포켓로그 경로>`로 실행한다.
 // @ts-nocheck
-import { allMoves, modifierTypes } from "#data/data-lists";
+import { modifierTypes } from "#data/data-lists";
 import { getTypeDamageMultiplier } from "#data/type";
+import { classicFixedBattles } from "#trainers/fixed-battle-configs";
 import { AbilityId } from "#enums/ability-id";
 import { MoveId } from "#enums/move-id";
+import { ModifierPoolType } from "#enums/modifier-pool-type";
+import { ModifierTier } from "#enums/modifier-tier";
 import { SpeciesId } from "#enums/species-id";
+import { getPlayerModifierTypeOptions, getPlayerShopModifierTypeOptionsForWave, regenerateModifierPoolThresholds } from "#modifiers/modifier-type";
 import { GameManager } from "#test/framework/game-manager";
-import { calculateBossSegmentDamage } from "#utils/damage";
+import { speciesDataRegistry } from "#app/global-species-data-registry";
 import Phaser from "phaser";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { applyShield, predictBattle, predictMove } from "./src/battle.js";
-import { endlessRole, readTokens, tokenMultipliers } from "./src/endless.js";
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { readTokens, tokenMultipliers } from "./src/endless.js";
 import { fuse, readMember } from "./src/fusion.js";
+import { CLASSIC_WAVES } from "./src/guide.js";
+import { makeContext, planPurchases, rate, usableBy } from "./src/shop.js";
 import { effectiveness } from "./src/types.js";
 
 describe("포켓로그 어시스턴트", () => {
@@ -35,148 +40,93 @@ describe("포켓로그 어시스턴트", () => {
       .criticalHits(false);
   });
 
-  /** 예측한 뒤 실제로 기술을 써서, 게임이 계산한 데미지 합계와 비교한다. */
-  async function compare(move: MoveId, species = SpeciesId.GARCHOMP, percent = 100, setup?: () => void) {
-    game.override.moveset([move]);
-    await game.classicMode.startBattle(species);
-    const user = game.field.getPlayerPokemon();
-    const target = game.field.getEnemyPokemon();
-    target.waveData.abilityRevealed = true;
-    setup?.();
-    vi.spyOn(target, "randBattleSeedIntRange").mockReturnValue(percent);
-    const predicted = predictMove(game.scene, user, target, allMoves[move]);
-    const spy = vi.spyOn(target, "getAttackDamage");
-    const hpBefore = target.hp;
-    game.move.select(move);
-    await game.move.forceHit();
-    await game.phaseInterceptor.to("MoveEndPhase");
-    const actual = spy.mock.calls.reduce((s, [a], i) => s + (a.simulated === false ? spy.mock.results[i].value.damage : 0), 0);
-    return { predicted, actual, lost: hpBefore - target.hp };
-  }
+  const snap = () => JSON.stringify([
+    Phaser.Math.RND.state(), game.scene.rngOffset, game.scene.rngSeedOverride, game.scene.money,
+    game.scene.modifiers.map(m => [m.type.id, m.stackCount]),
+    game.scene.getPlayerParty().map(p => [p.hp, p.turnData, p.summonData.statStages, p.getMoveset().map(m => m.ppUsed)]),
+  ]);
+
+  it("실제 보상 풀의 모든 도구를 평가하고, 게임 상태를 바꾸지 않는다", async () => {
+    game.override.moveset([MoveId.EARTHQUAKE, MoveId.TACKLE]);
+    await game.classicMode.startBattle(SpeciesId.GARCHOMP, SpeciesId.EEVEE, SpeciesId.PIKACHU);
+    const party = game.scene.getPlayerParty();
+    party[1].hp = 1;
+    const seen = new Set();
+    const unknown = new Set();
+    for (let i = 0; i < 60; i++) {
+      game.scene.currentBattle.waveIndex = 1 + i * 3;
+      regenerateModifierPoolThresholds(party, ModifierPoolType.PLAYER, 0);
+      const options = getPlayerModifierTypeOptions(6, party, [...Array(6).keys()].map(t => Math.min(t, ModifierTier.MASTER)));
+      const before = snap();
+      const ctx = makeContext(game.scene);
+      for (const { type } of options) {
+        const r = rate(type, ctx);
+        seen.add(type.id);
+        if (r.reason === "평가 자료 없음") unknown.add(type.id);
+        expect(r.score, type.id).toBeGreaterThanOrEqual(0);
+        expect(r.score, type.id).toBeLessThanOrEqual(100);
+        if (r.target && usableBy(type, party)) {
+          expect(usableBy(type, party).map(p => p.getNameToRender()), type.id).toContain(r.target);
+        }
+      }
+      expect(snap()).toBe(before);
+    }
+    expect([...unknown]).toEqual([]);
+    expect(seen.size).toBeGreaterThan(30);
+  });
+
+  it("보상 풀에 정의된 모든 도구에 평가 규칙이 있다", async () => {
+    await game.classicMode.startBattle(SpeciesId.GARCHOMP);
+    const ctx = makeContext(game.scene);
+    const { modifierPool } = await import("#modifiers/modifier-pools");
+    const types = Object.values(modifierPool).flat().map(m => m.modifierType);
+    expect(types.length).toBeGreaterThan(70);
+    // 대상 조건에 걸려 규칙까지 가지 못하는 일이 없도록 조건을 뺀다.
+    const open = t => ({ id: t.id, selectFilter: () => null });
+    expect(types.map(t => t.id).filter(id => !id)).toEqual([]);
+    expect(types.filter(t => rate(open(t), ctx).reason === "평가 자료 없음").map(t => t.id)).toEqual([]);
+  });
+
+  it("실제 상점 목록으로 예산 안에서 부활을 산다", async () => {
+    await game.classicMode.startBattle(SpeciesId.GARCHOMP, SpeciesId.EEVEE);
+    game.scene.getPlayerParty()[1].hp = 0;
+    game.scene.money = 100000;
+    game.scene.currentBattle.waveIndex = 45;
+    const shop = getPlayerShopModifierTypeOptionsForWave(45, game.scene.getWaveMoneyAmount(1));
+    const { plan, left } = planPurchases(shop, makeContext(game.scene));
+    expect(plan).toHaveLength(1);
+    expect(plan[0].name).toBe(modifierTypes.REVIVE().name);
+    expect(left).toBe(100000 - plan[0].cost);
+  });
+
+  it("공략의 고정 배틀과 보상이 게임과 같다", () => {
+    const label = { [ModifierTier.ROGUE]: "로그", [ModifierTier.ULTRA]: "울트라", [ModifierTier.GREAT]: "그레이트" };
+    const fixed = Object.entries(classicFixedBattles).filter(([w]) => Number(w) !== 5);
+    expect(CLASSIC_WAVES.map(w => w.wave).filter(w => w !== 200)).toEqual(fixed.map(([w]) => Number(w)));
+    for (const [wave, config] of fixed) {
+      const tiers = config.customModifierRewardSettings?.guaranteedModifierTiers;
+      const count = {};
+      for (const t of tiers ?? []) count[label[t]] = (count[label[t]] ?? 0) + 1;
+      const expected = Object.entries(count).map(([k, v]) => `${k} ${v}`).join(" · ");
+      const actual = (CLASSIC_WAVES.find(w => w.wave === Number(wave)).reward ?? "").replace("록캡슐 + ", "");
+      expect(actual, wave).toBe(expected);
+    }
+  });
 
   it.each([
-    ["TACKLE"], ["EARTHQUAKE"], ["SURF"], ["ICE_BEAM"], ["DOUBLE_KICK"], ["TRIPLE_AXEL"], ["KNOCK_OFF"],
-    ["GYRO_BALL"], ["FLARE_BLITZ"], ["SUPER_FANG"], ["SEISMIC_TOSS"],
-  ])("%s: 최대 난수가 실제 데미지와 일치", async name => {
-    const { predicted, actual } = await compare(MoveId[name]);
-    expect(actual).toBeGreaterThan(0);
-    expect(actual).toBe(predicted.high);
+    [SpeciesId.ETERNAL_FLOETTE, AbilityId.MAGIC_GUARD], [SpeciesId.PUMPKABOO, AbilityId.ILLUMINATE],
+    [SpeciesId.GOURGEIST, AbilityId.ILLUMINATE], [SpeciesId.TEDDIURSA, AbilityId.RUN_AWAY],
+  ])("공략에 적은 패시브가 게임과 같다 (%i)", (species, ability) => {
+    expect(speciesDataRegistry.getSpecies(species).getPassiveAbility(0)).toBe(ability);
   });
 
-  it.each([["TACKLE"], ["EARTHQUAKE"], ["DOUBLE_KICK"]])("%s: 최소 난수(85) 오차는 타당 1 이하", async name => {
-    const { predicted, actual } = await compare(MoveId[name], undefined, 85);
-    expect(Math.abs(actual - predicted.low)).toBeLessThanOrEqual(predicted.hits[1]);
-  });
-
-  it("2~5회 기술은 범위 안에 들어온다", async () => {
-    const { predicted, actual } = await compare(MoveId.BULLET_SEED);
-    expect(predicted.hits).toEqual([2, 5]);
-    expect(actual).toBeGreaterThanOrEqual(predicted.low);
-    expect(actual).toBeLessThanOrEqual(predicted.high);
-  });
-
-  it.each([[1], [2]])("멀티렌즈 %i개의 추가타까지 합산한다", async count => {
-    game.override.startingHeldItems([{ name: "MULTI_LENS", count }]);
-    const { predicted, actual } = await compare(MoveId.TACKLE);
-    expect(predicted.hits).toEqual([1 + count, 1 + count]);
-    expect(actual).toBe(predicted.high);
-  });
-
-  it("부모의마음 + 멀티렌즈", async () => {
-    game.override.startingHeldItems([{ name: "MULTI_LENS", count: 1 }]).ability(AbilityId.PARENTAL_BOND);
-    const { predicted, actual } = await compare(MoveId.TACKLE);
-    expect(actual).toBe(predicted.high);
-  });
-
-  it("적 피해 감소 토큰: 일반 기술은 줄고 고정 피해는 그대로", async () => {
-    const addTokens = () => {
-      const token = modifierTypes.ENEMY_DAMAGE_REDUCTION().newModifier();
-      token.type.id = "ENEMY_DAMAGE_REDUCTION";
-      token.stackCount = 40;
-      game.scene.addEnemyModifier(token);
-      expect(tokenMultipliers(readTokens(game.scene)).myDamage).toBeCloseTo(0.975 ** 40);
-    };
-    const { predicted, actual } = await compare(MoveId.EARTHQUAKE, undefined, 100, addTokens);
-    expect(actual).toBe(predicted.high);
-  });
-
-  it("토큰이 있어도 분노의앞니는 HP 절반", async () => {
-    const { predicted, actual, lost } = await compare(MoveId.SUPER_FANG, undefined, 100, () => {
-      const token = modifierTypes.ENEMY_DAMAGE_REDUCTION().newModifier();
-      token.stackCount = 90;
-      game.scene.addEnemyModifier(token);
-    });
-    expect(endlessRole(allMoves[MoveId.SUPER_FANG])).toBe("HP 절반");
-    expect(actual).toBe(predicted.high);
-    expect(lost).toBe(Math.floor(game.field.getEnemyPokemon().getMaxHp() / 2));
-  });
-
-  it("보스 실드에 막힌 실제 감소량을 맞힌다", async () => {
-    game.override.startingLevel(100).enemyLevel(60).enemyHealthSegments(4);
-    const { predicted, lost } = await compare(MoveId.EARTHQUAKE);
-    expect(predicted.shielded).not.toBeNull();
-    expect(lost).toBe(predicted.shielded);
-  });
-
-  it("실드 규칙이 게임 함수와 같다", () => {
-    for (let hp = 1; hp <= 400; hp += 7) {
-      for (let dmg = 1; dmg <= 900; dmg += 13) {
-        const index = Math.ceil(hp / 100) - 1;
-        const [d, cleared] = calculateBossSegmentDamage(dmg, hp, 100, 0, index);
-        const mine = applyShield(dmg, hp, 100, index);
-        expect(mine.damage).toBe(d);
-        if (index > 0) expect(mine.index).toBe(Math.max(cleared - 1, 0));
-      }
-    }
-  });
-
-  it("모든 기술을 계산해도 게임 상태(RNG, 페이즈, 턴 데이터)가 바뀌지 않는다", async () => {
-    game.override.moveset([MoveId.TACKLE]);
+  it("적 토큰 배율을 읽는다", async () => {
     await game.classicMode.startBattle(SpeciesId.GARCHOMP);
-    const user = game.field.getPlayerPokemon();
-    const target = game.field.getEnemyPokemon();
-    const { phaseManager: pm, currentBattle } = game.scene;
-    currentBattle.randSeedInt(10);
-    const pushes = ["pushPhase", "unshiftPhase", "pushNew", "unshiftNew", "queueMessage"].map(n => vi.spyOn(pm, n));
-    const snap = () => JSON.stringify([
-      Phaser.Math.RND.state(), currentBattle.battleSeedState, game.scene.rngOffset, game.scene.rngSeedOverride,
-      user.turnData, target.turnData, user.hp, target.hp, user.summonData.statStages, target.summonData.statStages,
-      user.summonData.tags.length, target.summonData.tags.length,
-    ]);
-    const before = snap();
-    const failed = [];
-    for (const move of allMoves.filter(Boolean)) {
-      const r = predictMove(game.scene, user, target, move);
-      if (r.kind === "error") failed.push(`${move.id} ${r.error}`);
-    }
-    expect(failed).toEqual([]);
-    expect(snap()).toBe(before);
-    for (const spy of pushes) expect(spy).not.toHaveBeenCalled();
-    expect(predictBattle(game.scene).users).toHaveLength(1);
-  });
-
-  it("미확인 특성은 예측에 쓰지 않는다", async () => {
-    game.override.moveset([MoveId.SURF]).enemyAbility(AbilityId.WATER_ABSORB);
-    await game.classicMode.startBattle(SpeciesId.GARCHOMP);
-    const target = game.field.getEnemyPokemon();
-    const run = () => predictMove(game.scene, game.field.getPlayerPokemon(), target, allMoves[MoveId.SURF]).kind;
-    target.waveData.abilityRevealed = false;
-    expect(run()).toBe("damage");
-    target.waveData.abilityRevealed = true;
-    expect(run()).toBe("immune");
-  });
-
-  it("반감 특성: 확인 전에는 2배 높게 예측하고, 확인하면 실제와 일치한다", async () => {
-    game.override.enemyAbility(AbilityId.FLUFFY);
-    let hidden;
-    const { predicted, actual } = await compare(MoveId.TACKLE, undefined, 100, () => {
-      const target = game.field.getEnemyPokemon();
-      target.waveData.abilityRevealed = false;
-      hidden = predictMove(game.scene, game.field.getPlayerPokemon(), target, allMoves[MoveId.TACKLE]);
-      target.waveData.abilityRevealed = true;
-    });
-    expect(actual).toBe(predicted.high);
-    expect(Math.abs(hidden.high - actual * 2)).toBeLessThanOrEqual(1);
+    const token = modifierTypes.ENEMY_DAMAGE_REDUCTION().newModifier();
+    token.type.id = "ENEMY_DAMAGE_REDUCTION";
+    token.stackCount = 40;
+    game.scene.addEnemyModifier(token);
+    expect(tokenMultipliers(readTokens(game.scene)).myDamage).toBeCloseTo(0.975 ** 40);
   });
 
   it("타입표가 게임과 같다", () => {

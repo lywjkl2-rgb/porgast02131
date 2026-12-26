@@ -1,8 +1,9 @@
-import { predictBattle } from "./battle.js";
 import { endlessRole, FINAL_WAVE, milestones, readTokens, tokenMultipliers } from "./endless.js";
 import { analyzeTeam, bestPairing, MAX_SPLICED, PARTY_MAX, rankFusions, readMember, splicerPlan } from "./fusion.js";
+import { CLASSIC, CLASSIC_WAVES, currentStage, ENDLESS, ENDLESS_ROLES, nextDanger, SOURCES } from "./guide.js";
+import { adviseShop } from "./shop.js";
 import css from "./style.css";
-import { defenseProfile, TYPE_COLORS, TYPE_NAMES } from "./types.js";
+import { TYPE_COLORS, TYPE_NAMES } from "./types.js";
 
 const STORAGE_KEY = "pokerogue-assistant";
 const REFRESH_MS = 700;
@@ -10,58 +11,63 @@ const REFRESH_MS = 700;
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const badge = t => (t in TYPE_NAMES ? `<span class="t" style="background:${TYPE_COLORS[t]}">${TYPE_NAMES[t]}</span>` : "");
 const badges = types => types.map(badge).join(" ");
-const range = (a, b) => (a === b ? `${a}` : `${a}~${b}`);
-const percent = (v, max) => {
-  const p = (v / max) * 100;
-  return p >= 1000 ? "999+" : p < 10 ? p.toFixed(1) : String(Math.round(p));
-};
+// ---------- 상점 ----------
 
-// ---------- 전투 ----------
+const TIERS = ["커먼", "그레이트", "울트라", "로그", "마스터", "럭셔리"];
+const won = v => `₽${v.toLocaleString("en-US")}`;
 
-function koLabel(r) {
-  if (r.koChance === 1) return `<span class="ko">확정 1타</span>`;
-  if (r.koChance === null) return `<span class="maybe">1타 가능</span>`;
-  if (r.koChance > 0) return `<span class="maybe">1타 ${Math.round(r.koChance * 100)}%</span>`;
-  if (!r.turns) return "";
-  const [fast, slow] = r.turns;
-  if (fast === null) return "99타 초과";
-  return `${slow === null ? `${fast}타 이상` : range(fast, slow) + "타"}`;
+function shopView(scene) {
+  const data = adviseShop(scene);
+  if (!data) return `<p class="muted">전투에서 이겨 보상을 고르는 화면이 되면 추천이 표시됩니다.</p>`;
+  const to = t => (t ? ` → ${esc(t)}` : "");
+  return `<h3>보상 추천</h3>
+    ${data.rewards.map((r, i) => `<div class="row"><div class="line">${i === 0 && r.score >= 30 ? `<span class="pick">추천</span>` : ""}
+      <b>${esc(r.name)}</b>${to(r.target)}<span class="end">${r.score}점</span></div>
+      <div class="muted">왼쪽에서 ${r.index + 1}번째 · ${TIERS[r.tier] ?? ""} · ${esc(r.reason)}</div></div>`).join("")}
+    ${data.reroll ? `<p class="${data.reroll.reroll ? "warn" : "muted"}">${data.reroll.text}</p>` : ""}
+    <h3>유료 상점</h3>
+    ${data.plan.map(p => `<div class="line"><b>${esc(p.name)}</b>${to(p.target)} <span class="muted">${esc(p.reason)}</span><span class="end">${won(p.cost)}</span></div>`).join("")
+      || `<p>지금 꼭 살 것은 없습니다. 돈을 아끼세요.</p>`}
+    ${data.plan.length ? `<p class="warn">보상을 고르면 상점이 닫힙니다. 유료 물건을 먼저 사세요.</p>` : ""}
+    <p class="muted">에이스는 레벨이 가장 높은 ${esc(data.carry)} 기준입니다. 점수는 공략의 우선순위에 웨이브와 파티 상태를 더한 참고값입니다.</p>`;
 }
 
-function resultLine(r, target) {
-  switch (r.kind) {
-    case "status": return `<span class="muted">변화 기술</span>`;
-    case "random": return `<span class="muted">위력이 무작위라 예측 불가</span>`;
-    case "immune": return `<span class="muted">효과 없음</span>`;
-    case "counter": return `받은 피해의 ${r.multiplier}배`;
-    case "ohko": return r.fails ? `<span class="warn">상대 레벨이 높아 실패</span>` : `<span class="maybe">일격기</span>`;
-    case "error": return `<span class="warn">계산 실패</span>`;
-  }
-  const notes = [];
-  if (r.effectiveness !== 1 && !r.fixed) notes.push(`상성 ×${r.effectiveness}`);
-  if (r.hits[1] > 1) notes.push(`${range(...r.hits)}회 합계`);
-  if (r.crit) notes.push(`급소 최대 ${r.crit}`);
-  if (r.shielded !== null) notes.push(`<span class="warn">실드로 최대 ${r.shielded}만 깎임</span>`);
-  return `<b>${range(r.low, r.high)}</b> (${range(percent(r.low, target.maxHp), percent(r.high, target.maxHp))}%) ${koLabel(r)}
-    ${notes.length ? `<div class="muted">${notes.join(" · ")}</div>` : ""}`;
+// ---------- 공략 ----------
+
+const tipList = tips => tips.map(([kind, text]) =>
+  `<div class="row"><span class="src ${kind}">${kind === "game" ? "게임 확인" : "커뮤니티"}</span> ${esc(text)}</div>`).join("");
+
+function stagesView(stages, wave) {
+  const now = wave ? currentStage(stages, wave) : null;
+  return stages.map(s => `<details data-key="${s.from}-${s.to}"${s === now || (!now && s === stages[0]) ? " open" : ""}>
+    <summary>${s.from}~${s.to} ${esc(s.title)}${s === now ? ` <span class="pick">지금</span>` : ""}</summary>${tipList(s.tips)}</details>`).join("");
 }
 
-function battleView(data) {
-  if (!data) return `<p class="muted">전투에서 행동을 고를 차례가 되면 예상 데미지가 표시됩니다.</p>`;
-  const targets = data.targets.map(t => {
-    const p = defenseProfile(t.types);
-    return `<div class="row"><div class="line"><b>${esc(t.name)}</b> Lv.${t.level} ${badges(t.types)}
-      <span class="end">HP ${percent(t.hp, t.maxHp)}%${t.shields ? ` · 실드 ${t.shields}` : ""}</span></div>
-      <div class="line"><span class="muted">약점</span> ${badges([...p.quad, ...p.weak]) || "없음"}</div>
-      <div class="muted">${t.ability ? `특성 ${esc(t.ability)}` : "특성 미확인 (예측에 반영 안 됨)"}</div></div>`;
-  });
-  const users = data.users.map(u => `<h3>${esc(u.name)}의 기술</h3>${u.moves.map(m => `
-    <div class="row"><div class="line">${badge(m.type)} <b>${esc(m.name)}</b>
-      <span class="end muted">${m.accuracy > 0 ? `명중 ${m.accuracy} · ` : ""}PP ${m.ppLeft}</span></div>
-      ${m.results.map((r, i) => `<div>${data.targets.length > 1 ? `<span class="muted">→ ${esc(data.targets[i].name)}</span> ` : ""}${resultLine(r, data.targets[i])}</div>`).join("")}
-    </div>`).join("")}`);
-  return targets.join("") + users.join("")
-    + `<p class="muted">비율은 최대 HP 기준입니다. 빗나감과 급소는 N타 계산에 넣지 않았습니다.</p>`;
+function classicView(wave) {
+  const next = wave ? CLASSIC_WAVES.filter(w => w.wave >= wave) : CLASSIC_WAVES;
+  return `${stagesView(CLASSIC, wave)}
+    <h3>${wave ? "남은 고정 배틀" : "고정 배틀"}</h3>
+    ${next.map(w => `<div class="line"><span class="${w.hard ? "warn" : "muted"}">${w.wave}</span> ${esc(w.name)}
+      <span class="end muted">${w.reward ? `보상 ${w.reward}` : ""}</span></div>`).join("")}`;
+}
+
+function guideView(scene, members, state) {
+  const mode = scene.gameMode;
+  const playing = members.length > 0;
+  const live = playing && (mode.isEndless ? "endless" : mode.isClassic ? "classic" : null);
+  const shown = state.guide ?? live ?? "classic";
+  const wave = live === shown ? scene.currentBattle?.waveIndex : null;
+  const danger = wave && nextDanger(mode, wave);
+  return `<div class="toggle"><button data-guide="classic" aria-pressed="${shown === "classic"}">클래식</button>
+    <button data-guide="endless" aria-pressed="${shown === "endless"}">엔드리스</button></div>
+    ${danger ? `<p><b>${wave}웨이브</b> · 다음 고비 <b>${danger.wave}</b> ${esc(danger.name)} (${danger.wave - wave}웨이브 뒤)</p>` : ""}
+    ${shown === "classic" ? classicView(wave) : `${stagesView(ENDLESS, wave)}
+      <h3>최종 덱 역할</h3>
+      ${ENDLESS_ROLES.map(r => `<div class="row"><div class="line"><b>${r.role}</b> ${esc(r.pick)}</div><div class="muted">${esc(r.detail)}</div></div>`).join("")}
+      ${wave ? endlessStatus(scene, members) : ""}`}
+    <h3>출처</h3>
+    <p class="muted">‘게임 확인’은 게임 소스 v1.12 기준, ‘커뮤니티’는 아래 공략의 의견입니다. 공략별 승률 통계는 공개된 것이 없습니다.</p>
+    ${SOURCES.map(([label, url]) => `<div><a href="${url}" target="_blank" rel="noreferrer">${esc(label)}</a></div>`).join("")}`;
 }
 
 // ---------- 융합 ----------
@@ -128,14 +134,13 @@ function deckView(scene, members, target) {
 
 // ---------- 엔드리스 ----------
 
-function endlessView(scene, members) {
-  if (!scene.gameMode.isEndless) return `<p class="muted">엔드리스 모드에서만 표시됩니다.</p>`;
+function endlessStatus(scene, members) {
   const wave = scene.currentBattle?.waveIndex ?? 1;
   const next = milestones(wave);
   const tokens = readTokens(scene);
   const mult = tokenMultipliers(tokens);
   const roles = members.flatMap(m => m.moves.map(move => ({ m, move, role: endlessRole(move) }))).filter(x => x.role);
-  return `<h3>${wave}웨이브</h3>
+  return `<h3>다음 일정</h3>
     <div class="line">적 토큰 추가 <span class="end">${next.token.wave}웨이브 · ${next.token.draws}종 × ${next.token.stacks}개</span></div>
     <div class="line">무한다이노 보스 <span class="end">${next.minorBoss}웨이브</span></div>
     <div class="line">무한다이맥스 보스 <span class="end">${next.majorBoss}웨이브</span></div>
@@ -150,7 +155,7 @@ function endlessView(scene, members) {
 
 // ---------- 셸 ----------
 
-const TABS = { battle: "전투", fusion: "융합", deck: "최종 덱", endless: "엔드리스" };
+const TABS = { shop: "상점", guide: "공략", fusion: "융합", deck: "최종 덱" };
 
 function loadState() {
   try {
@@ -161,11 +166,11 @@ function loadState() {
 }
 
 export function mountOverlay(getScene) {
-  const state = { tab: "battle", open: false, target: MAX_SPLICED, x: 8, y: 8, ...loadState() };
-  if (!(state.tab in TABS)) state.tab = "battle";
+  const state = { tab: "shop", open: false, target: MAX_SPLICED, x: 8, y: 8, ...loadState() };
+  if (!(state.tab in TABS)) state.tab = "shop";
   const save = () => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...state, guide: undefined }));
     } catch {
       // 저장소를 못 쓰면 설정만 유지되지 않는다.
     }
@@ -179,7 +184,7 @@ export function mountOverlay(getScene) {
     <button class="fab" aria-label="어시스턴트 열기">도움</button>
     <section class="panel" hidden><nav role="tablist">${Object.entries(TABS)
       .map(([id, label]) => `<button role="tab" data-tab="${id}">${label}</button>`).join("")}
-      <button class="close" aria-label="닫기">×</button></nav><main></main></section>`;
+      <button class="close" aria-label="닫기">×</button></nav><main></main><footer></footer></section>`;
   document.body.append(host);
 
   // 패널 터치가 게임 입력으로 새지 않게 한다.
@@ -191,8 +196,8 @@ export function mountOverlay(getScene) {
   const fab = root.querySelector(".fab");
   const panel = root.querySelector(".panel");
   const main = root.querySelector("main");
+  const status = root.querySelector("footer");
   let lastHtml = "";
-  let lastBattle = null;
 
   function layout() {
     const { innerWidth: w, innerHeight: h } = window;
@@ -216,17 +221,24 @@ export function mountOverlay(getScene) {
   function view() {
     const scene = getScene();
     if (!scene) return `<p class="muted">게임을 불러오는 중입니다. 계속 이 문구가 보이면 페이지를 새로고침하세요.</p>`;
-    if (state.tab === "battle") {
-      // 턴이 진행되는 동안에는 마지막 예측을 그대로 보여준다.
-      const data = predictBattle(scene);
-      if (data) lastBattle = data;
-      else if (!scene.currentBattle) lastBattle = null;
-      return battleView(lastBattle);
-    }
+    if (state.tab === "shop") return shopView(scene);
     const members = scene.getPlayerParty().map(readMember);
     if (state.tab === "fusion") return fusionView(scene, members, state.target);
     if (state.tab === "deck") return deckView(scene, members, state.target);
-    return endlessView(scene, members);
+    return guideView(scene, members, state);
+  }
+
+  // 게임이 멈췄을 때 스크린샷만으로 어디서 멈췄는지 알 수 있게 한다.
+  let lastError = "";
+  const noteError = e => {
+    lastError = String(e.reason ?? e.message ?? "").slice(0, 120);
+  };
+  window.addEventListener("error", noteError);
+  window.addEventListener("unhandledrejection", noteError);
+  function statusLine() {
+    const scene = getScene();
+    const phase = scene?.phaseManager.getCurrentPhase()?.phaseName ?? "-";
+    return `${scene?.currentBattle?.waveIndex ?? "-"}웨이브 · ${phase}${lastError ? ` · 오류: ${lastError}` : ""}`;
   }
 
   function render() {
@@ -239,8 +251,12 @@ export function mountOverlay(getScene) {
       html = `<p class="warn">정보를 읽지 못했습니다. 게임이 업데이트되어 어시스턴트 수정이 필요할 수 있습니다.</p><p class="muted">${esc(error)}</p>`;
     }
     if (html !== lastHtml) {
+      // 다시 그려도 사용자가 펼치거나 접은 구간은 유지한다.
+      const opened = new Map([...main.querySelectorAll("details")].map(d => [d.dataset.key, d.open]));
       main.innerHTML = lastHtml = html;
+      for (const d of main.querySelectorAll("details")) d.open = opened.get(d.dataset.key) ?? d.open;
     }
+    status.textContent = statusLine();
   }
 
   function sync() {
@@ -266,6 +282,11 @@ export function mountOverlay(getScene) {
     sync();
   });
   main.addEventListener("click", e => {
+    const guide = e.target.closest("[data-guide]")?.dataset.guide;
+    if (guide) {
+      state.guide = guide;
+      sync();
+    }
     const step = Number(e.target.closest("[data-step]")?.dataset.step);
     if (step) {
       state.target = Math.max(1, Math.min(PARTY_MAX, state.target + step));

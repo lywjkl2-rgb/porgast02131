@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         포켓로그 어시스턴트
 // @namespace    https://github.com/lywjkl2-rgb/porgast02131
-// @version      0.1.0
+// @version      0.2.0
 // @description  예상 데미지, 융합 조합, 유전자쐐기, 엔드리스 정보를 보여주는 읽기 전용 오버레이
 // @match        https://pokerogue.net/*
 // @run-at       document-start
@@ -57,223 +57,6 @@
   function getBattleScene(game) {
     const scene = game?.scene?.getScene?.("battle");
     return scene?.gameMode && scene.phaseManager ? scene : null;
-  }
-
-  // src/battle.js
-  var CATEGORY_STATUS = 2;
-  var MULTI_HIT = { TWO: 0, TWO_TO_FIVE: 1, THREE: 2, TEN: 3, BEAT_UP: 4 };
-  var RANDOM_POWER_ATTRS = ["PresentPowerAttr", "MagnitudePowerAttr", "DoublePowerChanceAttr"];
-  var PHASE_MUTATORS = ["pushPhase", "unshiftPhase", "pushNew", "unshiftNew", "queueMessage", "queueAbilityDisplay"];
-  function withoutSideEffects(scene, user, fn) {
-    const { phaseManager: pm, currentBattle: battle } = scene;
-    const seedState = battle.battleSeedState;
-    const { hitCount, hitsLeft } = user.turnData;
-    for (const name of PHASE_MUTATORS) {
-      if (typeof pm[name] === "function") {
-        Object.defineProperty(pm, name, { value: () => {
-        }, configurable: true, writable: true });
-      }
-    }
-    let result;
-    try {
-      scene.executeWithSeedOffset(() => {
-        try {
-          result = fn();
-        } catch (error) {
-          result = { kind: "error", error };
-        }
-      }, 0);
-    } finally {
-      for (const name of PHASE_MUTATORS) {
-        delete pm[name];
-      }
-      battle.battleSeedState = seedState;
-      user.turnData.hitCount = hitCount;
-      user.turnData.hitsLeft = hitsLeft;
-    }
-    return result;
-  }
-  function applyShield(damage, hp, segmentHp, segmentIndex, minIndex = 0) {
-    if (segmentIndex <= 0) {
-      return { damage, index: 0 };
-    }
-    const threshold = segmentHp * segmentIndex;
-    const leftover = damage - (hp - Math.round(threshold));
-    if (leftover < 0) {
-      return { damage, index: segmentIndex };
-    }
-    if (leftover === 0) {
-      return { damage, index: segmentIndex - 1 };
-    }
-    const bypassed = Math.min(Math.max(Math.floor(Math.log2(leftover / segmentHp)), 0), segmentIndex - minIndex);
-    return {
-      damage: Math.max(Math.floor(hp - threshold + segmentHp * bypassed), 1),
-      index: Math.max(segmentIndex - bypassed - 1, 0)
-    };
-  }
-  function applyHits(target, hits) {
-    let { hp, index } = target;
-    for (const hit of hits) {
-      if (hp <= 0) break;
-      let dealt = hit;
-      if (target.segments > 0) {
-        ({ damage: dealt, index } = applyShield(hit, hp, target.maxHp / target.segments, index, target.minIndex));
-      }
-      hp -= Math.min(dealt, hp);
-    }
-    return { ...target, hp, index };
-  }
-  function turnsToKo(target, hits, limit = 99) {
-    let state = target;
-    for (let n = 1; n <= limit; n++) {
-      state = applyHits(state, hits);
-      if (state.hp <= 0) return n;
-    }
-    return null;
-  }
-  var roll = (hits, percent2) => hits.map((d) => Math.max(Math.floor(d * percent2 / 100), 1));
-  function hitCounts(user, target, move) {
-    let min = 1;
-    let max = 1;
-    const attr = move.getAttrs("MultiHitAttr")[0];
-    if (attr) {
-      const holder = { value: 1 };
-      attr.apply(user, target, move, [holder]);
-      if (attr.getMultiHitType() === MULTI_HIT.TWO_TO_FIVE) {
-        max = 5;
-        min = user.hasAbilityWithAttr("MaxMultiHitAbAttr") ? 5 : 2;
-      } else {
-        min = max = holder.value;
-      }
-    }
-    let extra = 0;
-    if (user.hasAbilityWithAttr("AddSecondStrikeAbAttr") && move.canBeMultiStrikeEnhanced(user, true, target)) {
-      extra += 1;
-    }
-    if (move.canBeMultiStrikeEnhanced(user)) {
-      extra += multiLensStacks(user);
-    }
-    return [min + extra, max + extra];
-  }
-  function multiLensStacks(user) {
-    const lens = user.getHeldItems().find((item) => item.type?.id === "MULTI_LENS");
-    return lens?.getStackCount() ?? 0;
-  }
-  function perHitDamage(user, target, move, count, options) {
-    const hits = [];
-    user.turnData.hitCount = count;
-    for (let i = 0; i < count; i++) {
-      user.turnData.hitsLeft = count - i;
-      hits.push(target.getAttackDamage({ source: user, move, simulated: true, ...options }).damage);
-    }
-    return hits;
-  }
-  function targetState(scene, target) {
-    const boss = target.isBoss();
-    const finalBossFirstForm = scene.currentBattle.isClassicFinalBoss && target.formIndex === 0;
-    return {
-      hp: target.hp,
-      maxHp: target.getMaxHp(),
-      segments: boss ? target.bossSegments : 0,
-      index: boss ? target.bossSegmentIndex : 0,
-      minIndex: finalBossFirstForm ? 1 : 0
-    };
-  }
-  function predictMove(scene, user, target, move) {
-    if (move.category === CATEGORY_STATUS) {
-      return { kind: "status" };
-    }
-    if (RANDOM_POWER_ATTRS.some((a) => move.hasAttr(a))) {
-      return { kind: "random" };
-    }
-    return withoutSideEffects(scene, user, () => {
-      const ignoreAbility = !target.waveData.abilityRevealed;
-      const effectiveness2 = target.getMoveEffectiveness(user, move, ignoreAbility, true, void 0, true);
-      if (effectiveness2 === 0) {
-        return { kind: "immune" };
-      }
-      const counter = move.getAttrs("CounterDamageAttr")[0];
-      if (counter) {
-        return { kind: "counter", multiplier: counter.multiplier };
-      }
-      if (move.hasAttr("OneHitKOAttr") && !target.isBossImmune()) {
-        return { kind: "ohko", fails: user.level < target.level };
-      }
-      const state = targetState(scene, target);
-      const options = { ignoreAbility, effectiveness: effectiveness2 };
-      const fixed = move.hasAttr("FixedDamageAttr");
-      const [minCount, maxCount] = hitCounts(user, target, move);
-      let low;
-      let high;
-      let crit = null;
-      if (move.hasAttr("RandomLevelDamageAttr")) {
-        low = [Math.max(Math.floor(user.level * 0.5), 1)];
-        high = [Math.max(Math.floor(user.level * 1.5), 1)];
-      } else {
-        high = perHitDamage(user, target, move, maxCount, options);
-        const fewest = minCount === maxCount ? high : perHitDamage(user, target, move, minCount, options);
-        low = fixed ? fewest : roll(fewest, 85);
-        if (!fixed) {
-          crit = perHitDamage(user, target, move, maxCount, { ...options, isCritical: true });
-        }
-      }
-      const sum = (hits) => hits.reduce((a, b) => a + b, 0);
-      const kos = (hits) => applyHits(state, hits).hp <= 0;
-      let koChance = 0;
-      if (kos(low)) {
-        koChance = 1;
-      } else if (fixed) {
-        koChance = kos(high) ? null : 0;
-      } else if (kos(high)) {
-        koChance = maxCount === 1 ? Array.from({ length: 16 }, (_, i) => kos(roll(high, 85 + i))).filter(Boolean).length / 16 : null;
-      }
-      const capped = applyHits(state, high);
-      return {
-        kind: "damage",
-        effectiveness: effectiveness2,
-        fixed,
-        low: sum(low),
-        high: sum(high),
-        crit: crit && sum(crit),
-        hits: [minCount, maxCount],
-        koChance,
-        /** 실드에 막혀 실제로 깎이는 최대치 */
-        shielded: state.segments > 0 && state.hp - capped.hp < Math.min(sum(high), state.hp) ? state.hp - capped.hp : null,
-        // 현재 HP에 비례하는 기술은 매번 데미지가 달라져 반복 횟수를 낼 수 없다.
-        turns: move.hasAttr("TargetHalfHpDamageAttr") || move.hasAttr("MatchHpAttr") ? null : [turnsToKo(state, high), turnsToKo(state, low)]
-      };
-    });
-  }
-  function predictBattle(scene) {
-    if (scene.phaseManager.getCurrentPhase()?.phaseName !== "CommandPhase" || !scene.currentBattle) {
-      return null;
-    }
-    const targets = scene.getEnemyField().filter((p) => p?.isActive(true));
-    const users = scene.getPlayerField().filter((p) => p?.isActive(true));
-    return {
-      targets: targets.map((t) => ({
-        name: t.getNameToRender(),
-        level: t.level,
-        hp: t.hp,
-        maxHp: t.getMaxHp(),
-        shields: t.isBoss() ? t.bossSegmentIndex : 0,
-        types: t.getTypes({ returnOriginalTypesIfStellar: true, useIllusion: true }),
-        ability: t.waveData.abilityRevealed ? t.getAbility().name : null
-      })),
-      users: users.map((u) => ({
-        name: u.getNameToRender(),
-        moves: u.getMoveset().map((pm) => {
-          const move = pm.getMove();
-          return {
-            name: pm.getName(),
-            type: u.getMoveType(move),
-            accuracy: move.accuracy,
-            ppLeft: pm.getMovePp() - pm.ppUsed,
-            results: targets.map((t) => predictMove(scene, u, t, move))
-          };
-        })
-      }))
-    };
   }
 
   // src/endless.js
@@ -528,8 +311,357 @@
     return { shared: shared.sort((a, b) => b.weak - b.safe - (a.weak - a.safe)), uncovered };
   }
 
+  // src/guide.js
+  var G = "game";
+  var C = "community";
+  var SOURCES = [
+    ["DexBattler 클래식", "https://dexbattler.com/pokerogue-classic-guide"],
+    ["DexBattler 엔드리스", "https://dexbattler.com/pokerogue-endless-guide"],
+    ["PokeRogue Endless Guide", "https://zi-cong-tan.github.io/PokeRogue-Endless-Guide/"],
+    ["MegaBonk 클래식", "https://megabonk.org/pokerogue/classic-guide/"],
+    ["MegaBonk 엔드리스", "https://megabonk.org/pokerogue/endless-guide/"],
+    ["아이템 공략 (inesstory)", "https://inesstory.com/%ED%8F%AC%EC%BC%93%EB%A1%9C%EA%B7%B8-%ED%8F%AC%EC%BC%80%EB%A1%9C%EA%B7%B8-%EB%AA%A8%EB%B0%94%EC%9D%BC-200%EC%B8%B5-%ED%81%B4%EB%A6%AC%EC%96%B4-%EA%B3%B5%EB%9E%B5-%EB%B0%8F-%EC%95%84%EC%9D%B4%ED%85%9C/"],
+    ["나무위키 PokéRogue", "https://namu.wiki/w/Pok%C3%A9Rogue"]
+  ];
+  var CLASSIC_WAVES = [
+    { wave: 8, name: "라이벌 1" },
+    { wave: 25, name: "라이벌 2", reward: "울트라 1 · 그레이트 2", hard: true },
+    { wave: 35, name: "악의 조직 조무래기" },
+    { wave: 55, name: "라이벌 3", reward: "울트라 2 · 그레이트 2", hard: true },
+    { wave: 62, name: "악의 조직 조무래기" },
+    { wave: 64, name: "악의 조직 조무래기" },
+    { wave: 66, name: "악의 조직 간부", hard: true },
+    { wave: 95, name: "라이벌 4", reward: "울트라 4", hard: true },
+    { wave: 112, name: "악의 조직 조무래기" },
+    { wave: 114, name: "악의 조직 간부" },
+    { wave: 115, name: "악의 조직 보스", reward: "로그 2 · 울트라 3", hard: true },
+    { wave: 145, name: "라이벌 5", reward: "로그 3 · 울트라 2", hard: true },
+    { wave: 164, name: "악의 조직 간부" },
+    { wave: 165, name: "악의 조직 보스 (재전)", reward: "록캡슐 + 로그 2 · 울트라 4", hard: true },
+    { wave: 182, name: "사천왕 1", hard: true },
+    { wave: 184, name: "사천왕 2", hard: true },
+    { wave: 186, name: "사천왕 3", hard: true },
+    { wave: 188, name: "사천왕 4", hard: true },
+    { wave: 190, name: "챔피언", hard: true },
+    { wave: 195, name: "라이벌 6", reward: "로그 2 · 울트라 2 · 그레이트 2", hard: true },
+    { wave: 200, name: "무한다이노 (최종 보스)", hard: true }
+  ];
+  var CLASSIC = [
+    { from: 1, to: 24, title: "초반: 에이스와 경험치", tips: [
+      [C, "스타터 한 마리를 에이스로 정해 경험치와 도구를 몰아주세요. 신규 계정은 뜨아거가 가장 자주 추천되고, 이상해씨·물짱이도 함께 꼽힙니다."],
+      [C, "보상 우선순위: 지도·학습장치·로그 등급 이상 → 비타민류·부적금화·골든펀치·타입 강화 도구 → 사탕·열매 → 일시 강화."],
+      [G, "10웨이브마다 파티가 전부 회복됩니다. x8~x9웨이브의 가벼운 부상에 약을 사지 마세요."],
+      [G, "10의 배수 웨이브에는 상점과 보상 선택이 없습니다. 필요한 물건은 x9웨이브까지 준비하세요."]
+    ] },
+    { from: 25, to: 94, title: "중반: 파티 완성", tips: [
+      [C, "부적금화는 안전할 때 일찍 집고, 비타민은 잠깐 쓸 포켓몬이 아니라 에이스에게 주세요."],
+      [C, "회복 도구(조개껍질방울·먹다남은음식)와 부활의씨앗이 긴 런의 사고를 줄여 줍니다."],
+      [C, "경험치와 위력 좋은 공격 기술, 기술 타입의 다양성을 가장 먼저 챙기세요. 최대 PP 증가도 돈값을 합니다."],
+      [G, "라이벌은 25·55·95웨이브에 나옵니다. 능력치 강화 도구는 5배틀 지속되니 직전 상점에서 고르세요."]
+    ] },
+    { from: 95, to: 164, title: "후반: 보스 대비", tips: [
+      [C, "115·145웨이브가 큰 고비로 꼽힙니다. 직전 상점에서 회복과 능력치 강화 도구를 챙기세요."],
+      [G, "115웨이브 보스는 로그 2개, 145웨이브 라이벌은 로그 3개 등급의 보상을 보장합니다. 행운에 따른 등급 상승은 없습니다."],
+      [C, "포획용 볼은 희귀한 상대를 위해 아끼고, 후속 도구가 없는 메가링·다이맥스 밴드는 집지 마세요."]
+    ] },
+    { from: 165, to: 200, title: "막바지: 사천왕과 최종 보스", tips: [
+      [G, "165웨이브에서 이기면 록캡슐을 받습니다. 바로 이어지는 상점부터 보상 등급을 고정하고 리롤할 수 있습니다."],
+      [G, "182·184·186·188 사천왕 → 190 챔피언 → 195 라이벌 → 200 무한다이노 순서입니다."],
+      [C, "180웨이브 전에 부활·회복에 쓸 돈을 남겨 두세요."],
+      [G, "무한다이노 1페이즈 기술: 무한다이빔(드래곤)·오물폭탄(독)·화염방사(불꽃)·코스믹파워."],
+      [G, "2페이즈는 무한다이맥스로 변하고 우리 쪽만 2마리가 나가는 더블 배틀이 됩니다. 기술은 다이맥스포(드래곤)·크로스포이즌(독)·화염방사(불꽃)·HP회복이고, 매 턴 우리 도구를 빼앗습니다."],
+      [G, "그래서 살아 있는 포켓몬이 2마리 이상이어야 2페이즈가 수월합니다. 강철은 드래곤을 반감하고 독을 무효로 하지만 화염방사에 약합니다."]
+    ] }
+  ];
+  var ENDLESS = [
+    { from: 1, to: 999, title: "초반: 돈·행운·도구 모으기", tips: [
+      [G, "스타터 비용 한도는 15입니다(클래식은 10). 야생만 나오고 50웨이브마다 적에게 토큰이 쌓입니다."],
+      [C, "믿을 만한 에이스 1마리로 돈과 경험치를 모으고, 두 번째 에이스는 데려오지 마세요."],
+      [C, "부적금화로 돈을, 빛나는부적으로 행운을 확보하고, 에이스에게 마음의물방울과 비타민을 최대치까지 모읍니다."],
+      [G, "최대 개수: 부적금화 5 · 골든펀치 5 · 끈기갈고리손톱 5 · 멀티렌즈 2 · 마음의물방울 10 · 빛나는부적 4."]
+    ] },
+    { from: 1e3, to: 2499, title: "중반: 역할 분리", tips: [
+      [C, "네 가지 고정 역할(에이스·웨이터·도주·보스 처리)을 갖춰 갑니다. 목적 없는 융합은 피하세요."],
+      [C, "토큰 때문에 결국 한 방에 쓰러지므로 방어 투자는 의미가 줄어듭니다. 공격과 보조에 투자하세요."],
+      [G, "피해 감소 토큰은 2000웨이브부터 최대 개수가 99개에서 999개로 늘어 일반 공격이 급격히 약해집니다."]
+    ] },
+    { from: 2500, to: 5850, title: "후반: 도주와 보스 처리", tips: [
+      [C, "대부분의 전투는 도망치고, 피할 수 없는 보스만 보스 처리 담당으로 잡습니다."],
+      [G, "일반 도주 성공률은 최대 95%(보스 25%)지만, ‘도주’ 특성이 나가 있으면 확정입니다."],
+      [G, "반사·HP 비율 피해는 피해 감소 토큰을 무시합니다. 옹골참 + 메탈버스트, 씨뿌리기·저주·소금절이가 여기에 해당합니다."],
+      [C, "웨이터의 스피드는 5000웨이브까지 약 40만이 목표로 제시됩니다."],
+      [C, "5000웨이브 무렵에는 상점 가격이 소지금 한도에 가까워져 구매가 사실상 막힙니다. 필요한 도구는 그 전에 갖추세요."]
+    ] }
+  ];
+  var ENDLESS_ROLES = [
+    { role: "에이스", pick: "플라엣테 영원의 꽃 (비용 6, 패시브 매직가드)", detail: "특공↑ 공격↓ 성격. 초중반 전투를 도맡고 후반에는 보스 처리로 넘어갑니다." },
+    { role: "웨이터", pick: "펌킨인 (호바귀 비용 2, 특성 픽업 + 패시브 발광)", detail: "스피드↑ 성격, 마음의물방울 10개, 알칼로이드 31개까지. 픽업으로 상대 도구를 줍고, 발광으로 더블 배틀을 늘립니다. 대안: 한카리아스·보르그·비조도." },
+    { role: "도주", pick: "깜지곰 (비용 4, 패시브 도주)", detail: "융합하면 패시브는 본체를 따르므로 깜지곰을 본체로 고르세요." },
+    { role: "보스 처리 ①", pick: "저승갓숭 계열 지속 피해", detail: "저주와 방어로 버티며 지속 피해를 줍니다. 토중몬(껍질몬)과의 융합이 함께 추천됩니다." },
+    { role: "보스 처리 ②", pick: "보스로라 + 콜로솔트", detail: "옹골참으로 HP 1을 남기고 메탈버스트로 되돌립니다. 특성은 재료를 따르므로 재료 쪽이 옹골참이어야 합니다." }
+  ];
+  var endlessMode = (mode) => Boolean(mode.isEndless);
+  function nextDanger(mode, wave) {
+    if (mode.isClassic) return CLASSIC_WAVES.find((w) => w.hard && w.wave > wave) ?? null;
+    if (mode.isEndless) return { wave: (Math.floor(wave / 250) + 1) * 250, name: "무한다이노 계열 보스" };
+    return null;
+  }
+  var currentStage = (stages, wave) => stages.find((s) => wave >= s.from && wave <= s.to) ?? stages.at(-1);
+
+  // src/shop.js
+  var UI_MODIFIER_SELECT = 6;
+  var STAT = { HP: 0, ATK: 1, DEF: 2, SPATK: 3, SPDEF: 4, SPD: 5 };
+  var CATEGORY_STATUS = 2;
+  var HEAL = { POTION: [20, 0.1], SUPER_POTION: [50, 0.25], HYPER_POTION: [200, 0.5], MAX_POTION: [0, 1], FULL_RESTORE: [0, 1] };
+  var BASE = {
+    MINI_BLACK_HOLE: [97, 97, "매 턴 상대 도구를 빼앗음"],
+    MULTI_LENS: [92, 90, "단일 대상 공격의 타격 횟수 증가"],
+    GOLDEN_POKEBALL: [95, 95, "보상 선택지가 영구히 1개 늘어남"],
+    LEFTOVERS: [82, 66, "매 턴 HP 회복"],
+    SHELL_BELL: [82, 66, "준 피해만큼 HP 회복"],
+    REVIVER_SEED: [80, 60, "쓰러져도 한 번 부활"],
+    FOCUS_BAND: [70, 62, "쓰러질 피해를 확률로 버팀"],
+    GRIP_CLAW: [72, 88, "공격할 때 확률로 상대 도구를 빼앗음"],
+    HEALING_CHARM: [70, 55, "모든 회복량 10% 증가"],
+    SOUL_DEW: [64, 88, "성격 보정 강화 (10개까지)"],
+    SCOPE_LENS: [66, 66, "급소율 상승"],
+    LEEK: [70, 66, "파오리 계열의 급소율 대폭 상승"],
+    KINGS_ROCK: [55, 50, "공격에 풀죽음 확률 추가"],
+    BERRY_POUCH: [54, 48, "열매가 소모되지 않을 확률"],
+    WIDE_LENS: [48, 44, "기술 명중률 상승"],
+    QUICK_CLAW: [44, 36, "확률로 먼저 행동"],
+    BATON: [24, 20, "교체할 때 능력 변화를 넘김"],
+    BERRY: [44, 32, "위급할 때 자동 발동"],
+    EVIOLITE: [58, 40, "진화가 남은 포켓몬의 방어·특방 1.5배"],
+    MYSTICAL_ROCK: [52, 44, "날씨·필드 지속 턴 증가"],
+    TOXIC_ORB: [60, 50, "상태이상으로 강해지는 포켓몬에게만"],
+    FLAME_ORB: [60, 50, "상태이상으로 강해지는 포켓몬에게만"],
+    SPECIES_STAT_BOOSTER: [80, 70, "전용 도구로 능력치 대폭 상승"],
+    RARE_SPECIES_STAT_BOOSTER: [80, 70, "전용 도구로 능력치 대폭 상승"],
+    RARE_CANDY: [36, 20, "레벨 1 상승"],
+    RARER_CANDY: [56, 30, "파티 전체 레벨 상승"],
+    CANDY_JAR: [38, 24, "이상한사탕 효과 증가"],
+    MINT: [40, 58, "성격을 에이스에 맞게 바꿀 때만"],
+    MEMORY_MUSHROOM: [36, 34, "잊은 기술이 필요할 때만"],
+    TERA_SHARD: [24, 24, "테라스탈 타입 변경"],
+    TERA_ORB: [48, 48, "테라스탈 사용 가능"],
+    SHINY_CHARM: [44, 84, "색이 다른 포켓몬 확률 증가 → 행운 확보"],
+    ABILITY_CHARM: [28, 44, "숨겨진 특성 확률 증가"],
+    CATCHING_CHARM: [30, 36, "급소 포획 확률 증가"],
+    LOCK_CAPSULE: [70, 80, "보상 등급을 고정하고 리롤 가능"],
+    IV_SCANNER: [12, 12, "정보 확인용"],
+    SOOTHE_BELL: [16, 14, "친밀도 상승"],
+    VOUCHER: [16, 16, "이번 런의 전력에는 도움 없음 (알 뽑기용)"],
+    VOUCHER_PLUS: [34, 34, "이번 런의 전력에는 도움 없음 (알 뽑기용)"],
+    VOUCHER_PREMIUM: [46, 46, "이번 런의 전력에는 도움 없음 (알 뽑기용)"],
+    LURE: [14, 40, "더블 배틀 증가"],
+    SUPER_LURE: [16, 44, "더블 배틀 증가"],
+    MAX_LURE: [18, 48, "더블 배틀 증가"]
+  };
+  var BALL = { POKEBALL: 18, GREAT_BALL: 26, ULTRA_BALL: 38, ROGUE_BALL: 50, MASTER_BALL: 72 };
+  var MONEY = { NUGGET: 1, BIG_NUGGET: 2.5, RELIC_GOLD: 10 };
+  var itemId = (type) => type.id ?? type.localeKey?.split(".").pop();
+  var fainted = (p) => p.hp <= 0;
+  var missing = (p) => p.getMaxHp() - p.hp;
+  var ratio = (p) => p.hp / p.getMaxHp();
+  var name = (p) => p.getNameToRender();
+  var attacks = (p) => p.getMoveset(true).map((m) => m.getMove()).filter((m) => m.category !== CATEGORY_STATUS);
+  function findCarry(party) {
+    return party.reduce((best, p) => !best || p.level > best.level ? p : best, null);
+  }
+  function usableBy(type, party) {
+    if (typeof type.selectFilter !== "function") return null;
+    return party.filter((p) => {
+      if (type.selectFilter(p) !== null) return false;
+      return typeof type.moveSelectFilter !== "function" || p.getMoveset(true).some((m) => type.moveSelectFilter(m) === null);
+    });
+  }
+  function lowPp(p) {
+    return p.getMoveset(true).filter((m) => m.getMove().category !== CATEGORY_STATUS && m.ppUsed / m.getMovePp() >= 0.7).length;
+  }
+  function hasForm(p, key) {
+    return [p.species, p.fusionSpecies].some((s) => s?.forms?.some((f) => f.formKey?.includes(key)));
+  }
+  function rate(type, ctx) {
+    const { party, carry, endless, wave, danger, stackOf } = ctx;
+    const id = itemId(type);
+    const usable = usableBy(type, party);
+    if (usable && !usable.length) return { score: 0, reason: "지금 쓸 수 있는 포켓몬이 없음" };
+    if (!usable && stackOf(id)?.full) return { score: 0, reason: "이미 최대 개수" };
+    const target = usable ? usable.includes(carry) ? carry : findCarry(usable) : null;
+    const forCarry = target === carry;
+    const result = (score2, reason, who = target) => ({
+      score: Math.max(0, Math.min(100, Math.round(score2))),
+      reason,
+      target: who ? name(who) : null
+    });
+    if (id in HEAL) {
+      const [flat, percent] = HEAL[id];
+      const healed = (p) => Math.min(missing(p), Math.max(flat, p.getMaxHp() * percent)) / p.getMaxHp();
+      const value = (p) => healed(p) * (p === carry ? 1.25 : 1);
+      const best = usable.filter((p) => !fainted(p)).sort((a, b) => value(b) - value(a))[0];
+      if (!best) return result(0, "회복할 포켓몬이 없음", null);
+      return result(value(best) * 62 + (wave % 10 === 9 ? 8 : 0), `HP ${Math.round(ratio(best) * 100)}%`, best);
+    }
+    const down = party.filter(fainted);
+    if (id === "REVIVE" || id === "MAX_REVIVE") {
+      return result((forCarry ? 90 : 74) + (id === "MAX_REVIVE" ? 4 : 0), "기절한 포켓몬 부활");
+    }
+    if (id === "SACRED_ASH") {
+      return down.length ? result(70 + down.length * 8, `기절 ${down.length}마리 전부 부활`) : result(0, "기절한 포켓몬이 없음");
+    }
+    if (id === "FULL_HEAL") return result(forCarry ? 56 : 34, "상태이상 회복");
+    if (["ETHER", "MAX_ETHER", "ELIXIR", "MAX_ELIXIR"].includes(id)) {
+      const need = usable.map((p) => [p, lowPp(p)]).sort((a, b) => b[1] - a[1])[0];
+      return need[1] ? result(48 + need[1] * 8 + (need[0] === carry ? 12 : 0), "공격 기술 PP 부족", need[0]) : result(8, "PP가 아직 충분함");
+    }
+    const early = Math.max(0, 1 - wave / (endless ? 700 : 150));
+    if (id === "EXP_SHARE") return result(52 + 32 * early, "안 싸운 포켓몬도 경험치 획득");
+    if (id === "EXP_CHARM") return result(34 + 36 * early, "경험치 25% 증가");
+    if (id === "SUPER_EXP_CHARM") return result(38 + 44 * early, "경험치 60% 증가");
+    if (id === "MAP") return result(wave >= 170 ? 10 : 82, "다음 바이옴을 직접 선택");
+    if (id === "AMULET_COIN") {
+      return endless ? result(92, "얻는 돈 20% 증가, 일찍 모을수록 이득") : result(30 + 60 * Math.max(0, 1 - wave / 180), "얻는 돈 20% 증가, 일찍 모을수록 이득");
+    }
+    if (id === "GOLDEN_PUNCH") return result(endless ? 86 : 26 + 50 * Math.max(0, 1 - wave / 180), "준 피해만큼 돈 획득");
+    if (id in MONEY) {
+      const need = down.length || party.some((p) => ratio(p) < 0.5) ? 10 : 0;
+      return result({ NUGGET: 34, BIG_NUGGET: 50, RELIC_GOLD: 74 }[id] + need, `₽${ctx.money(MONEY[id]).toLocaleString("en-US")} 획득`);
+    }
+    if (id in BALL) {
+      const room = party.length < 6 ? 14 : 0;
+      return result(BALL[id] + room + (endless && id === "MASTER_BALL" ? 14 : 0), room ? "파티에 빈자리가 있음" : "포획용");
+    }
+    if (id === "EVOLUTION_ITEM" || id === "RARE_EVOLUTION_ITEM") return result(forCarry ? 94 : 82, "바로 진화 가능");
+    if (id === "FORM_CHANGE_ITEM" || id === "RARE_FORM_CHANGE_ITEM") return result(forCarry ? 92 : 78, "폼 체인지 가능");
+    if (id === "MEGA_BRACELET" || id === "DYNAMAX_BAND") {
+      const key = id === "MEGA_BRACELET" ? "mega" : "gigantamax";
+      const who = party.find((p) => hasForm(p, key));
+      return who ? result(who === carry ? 84 : 66, "전용 도구가 나오기 시작함", who) : result(8, "해당하는 포켓몬이 파티에 없음");
+    }
+    if (id === "DNA_SPLICERS") return result(endless ? 92 : 76, "융합 가능 (조합은 융합 탭 참고)", null);
+    if (id === "ATTACK_TYPE_BOOSTER") {
+      const users = usable.filter((p) => attacks(p).some((m) => m.type === type.moveType));
+      if (!users.length) return result(12, "해당 타입 공격 기술이 없음", null);
+      return users.includes(carry) ? result(76, "에이스 공격 기술 위력 20% 증가", carry) : result(48, "공격 기술 위력 20% 증가", findCarry(users));
+    }
+    if (id === "BASE_STAT_BOOSTER") {
+      const main = carry.getStat(STAT.ATK) >= carry.getStat(STAT.SPATK) ? STAT.ATK : STAT.SPATK;
+      if (!forCarry) return result(26, "에이스는 이미 최대");
+      if (type.stat === STAT.SPD) return result(endless ? 82 : 66, "에이스 스피드 영구 상승");
+      if (type.stat === main) return result(endless ? 78 : 66, "에이스 주력 공격 영구 상승");
+      if (type.stat === STAT.HP) return result(52, "에이스 HP 영구 상승");
+      return result(type.stat === STAT.ATK || type.stat === STAT.SPATK ? 14 : 40, "에이스 주력 능력치가 아님");
+    }
+    if (id === "TEMP_STAT_STAGE_BOOSTER" || id === "DIRE_HIT") {
+      const soon = danger && danger.wave - wave <= 5;
+      const main = carry.getStat(STAT.ATK) >= carry.getStat(STAT.SPATK) ? STAT.ATK : STAT.SPATK;
+      const wrong = type.stat === (main === STAT.ATK ? STAT.SPATK : STAT.ATK);
+      if (wrong) return result(10, "에이스가 쓰지 않는 능력치");
+      return soon ? result(68, `5배틀 지속, ${danger.wave}웨이브 대비`) : result(26, "5배틀만 지속");
+    }
+    if (id === "PP_UP" || id === "PP_MAX") return result((id === "PP_UP" ? 44 : 58) - (forCarry ? 0 : 20), "주력 기술 최대 PP 증가");
+    if (id?.startsWith("TM_")) {
+      const move = ctx.move(type.moveId);
+      if (!move) return result(38, "배울 수 있음");
+      const stab = (p) => p.getTypes().includes(move.type);
+      const better = (p) => {
+        const known = attacks(p).filter((m) => m.type === move.type).map((m) => m.power);
+        return move.power > Math.max(0, ...known);
+      };
+      if (move.category === CATEGORY_STATUS) return result(34, "변화 기술");
+      const who = [carry, ...usable].find((p) => usable.includes(p) && stab(p) && better(p) && move.power >= 70);
+      return who ? result(who === carry ? 72 : 52, "자속 공격 기술 강화", who) : result(28, "지금 기술보다 나은 점이 적음", null);
+    }
+    const base = BASE[id];
+    if (!base) return result(35, "평가 자료 없음");
+    let score = base[endless ? 1 : 0];
+    if (id === "WIDE_LENS" && attacks(carry).some((m) => m.accuracy > 0 && m.accuracy <= 85)) score += 16;
+    if (id === "SHELL_BELL" || id === "LEFTOVERS" || id === "SOUL_DEW" || id === "SCOPE_LENS") score -= forCarry ? 0 : 18;
+    return result(score, base[2]);
+  }
+  function planPurchases(shop, ctx) {
+    const { party, carry } = ctx;
+    let budget = ctx.wallet;
+    const plan = [];
+    const buy = (option, who, reason) => {
+      if (!option || option.cost > budget) return false;
+      budget -= option.cost;
+      plan.push({ name: option.type.name, cost: option.cost, target: who && name(who), reason });
+      return true;
+    };
+    const find = (id) => shop.find((o) => itemId(o.type) === id);
+    const order = [...party].sort((a, b) => (b === carry) - (a === carry) || b.level - a.level);
+    for (const p of order.filter(fainted)) {
+      if (!buy(find("REVIVE"), p, "기절")) buy(find("MAX_REVIVE"), p, "기절");
+    }
+    for (const p of order.filter((p2) => !fainted(p2) && ratio(p2) < (p2 === carry ? 0.6 : 0.4))) {
+      const enough = shop.filter((o) => itemId(o.type) in HEAL).filter((o) => p.hp + Math.max(HEAL[itemId(o.type)][0], p.getMaxHp() * HEAL[itemId(o.type)][1]) >= p.getMaxHp() * 0.75).sort((a, b) => a.cost - b.cost)[0];
+      buy(enough, p, `HP ${Math.round(ratio(p) * 100)}%`);
+    }
+    if (lowPp(carry) && !fainted(carry)) buy(lowPp(carry) > 1 ? find("ELIXIR") ?? find("ETHER") : find("ETHER"), carry, "PP 부족");
+    return { plan, left: budget };
+  }
+  var RECOVERY = /* @__PURE__ */ new Set([...Object.keys(HEAL), "REVIVE", "MAX_REVIVE", "ETHER", "MAX_ETHER", "ELIXIR", "MAX_ELIXIR"]);
+  function combine(rewards, purchases, wallet) {
+    const sort = (list) => list.sort((a, b) => b.score - a.score || a.index - b.index);
+    const { plan, left } = purchases;
+    const covered = (r) => RECOVERY.has(r.id) && plan.some((p) => p.target === r.target);
+    if (wallet - left <= wallet * 0.3) {
+      const adjusted = rewards.map((r) => covered(r) ? { ...r, score: Math.max(0, r.score - 45), reason: `${r.reason} (상점에서 싸게 해결 가능)` } : r);
+      return { rewards: sort(adjusted), plan, left };
+    }
+    const best = sort([...rewards])[0];
+    const kept = best && covered(best) ? plan.filter((p) => p.target !== best.target) : plan;
+    return { rewards: sort([...rewards]), plan: kept, left: wallet - kept.reduce((sum, p) => sum + p.cost, 0) };
+  }
+  function rerollAdvice(best, cost, money) {
+    if (!(cost >= 0)) return null;
+    if (cost > money) return { reroll: false, text: "리롤할 돈이 부족합니다." };
+    if (best < 50 && cost <= money * 0.25) return { reroll: true, text: `좋은 보상이 없습니다. 리롤(₽${cost.toLocaleString("en-US")})을 고려하세요.` };
+    return { reroll: false, text: best < 50 ? "보상이 아쉽지만 리롤 비용이 소지금에 비해 큽니다." : "리롤하지 않아도 됩니다." };
+  }
+  function makeContext(scene) {
+    const party = scene.getPlayerParty();
+    const wave = scene.currentBattle.waveIndex;
+    return {
+      party,
+      wave,
+      carry: findCarry(party),
+      endless: endlessMode(scene.gameMode),
+      danger: nextDanger(scene.gameMode, wave),
+      wallet: scene.money,
+      money: (multiplier) => scene.getWaveMoneyAmount(multiplier),
+      stackOf: (id) => {
+        const m = scene.modifiers.find((x) => x.type?.id === id);
+        return m && { full: m.getStackCount() >= m.getMaxStackCount() };
+      },
+      // 기술 정보는 전역으로 노출되지 않아, 보유 기술 객체의 생성자를 통해 얻는다.
+      move: (id) => {
+        const known = party.flatMap((p) => p.getMoveset(true))[0];
+        return known ? new known.constructor(id).getMove() : null;
+      }
+    };
+  }
+  function adviseShop(scene) {
+    const phase = scene.phaseManager.getCurrentPhase();
+    if (phase?.phaseName !== "SelectModifierPhase" || !phase.typeOptions || !scene.getPlayerParty().length) return null;
+    const ctx = makeContext(scene);
+    const handler = scene.ui.handlers[UI_MODIFIER_SELECT];
+    const markup = scene.modifiers.find((m) => m.type?.id === "MYSTERY_ENCOUNTER_BLACK_SLUDGE")?.shopMultiplier ?? 1;
+    const shop = (handler?.shopOptionsRows ?? []).flat().map((o) => o.modifierTypeOption).map((o) => ({ type: o.type, cost: Math.floor(o.cost * markup) }));
+    const rated = phase.typeOptions.map((o, index) => ({ index, id: itemId(o.type), name: o.type.name, tier: o.type.tier ?? 0, ...rate(o.type, ctx) }));
+    const { rewards, plan } = combine(rated, planPurchases(shop, ctx), ctx.wallet);
+    return {
+      rewards,
+      plan,
+      carry: name(ctx.carry),
+      reroll: rerollAdvice(rewards[0]?.score ?? 0, handler?.rerollCost ?? -1, ctx.wallet)
+    };
+  }
+
   // src/style.css
-  var style_default = ':host { all: initial; }\n* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }\n.fab, .panel {\n  position: fixed; pointer-events: auto; color: #f3f1f7;\n  font: 13px/1.4 system-ui, "Noto Sans KR", sans-serif;\n}\n.fab {\n  width: 44px; height: 44px; border-radius: 50%; border: 2px solid #f3f1f7; background: #7a2f3a;\n  font-weight: 700; font-size: 15px; padding: 0; touch-action: none; opacity: .85; user-select: none;\n}\n.panel {\n  background: rgba(28, 24, 36, .93); border: 1px solid #6c627c; border-radius: 10px;\n  display: flex; flex-direction: column; overflow: hidden;\n}\n.panel[hidden] { display: none; }\nnav { display: flex; flex: none; border-bottom: 1px solid #4a4257; }\nnav button {\n  flex: 1; min-height: 40px; background: none; border: 0; border-bottom: 2px solid transparent;\n  color: #b9b1c6; font: inherit; padding: 0 4px;\n}\nnav button[aria-selected="true"] { color: #fff; border-bottom-color: #e8808c; font-weight: 700; }\nnav .close { flex: 0 0 44px; font-size: 18px; }\nmain { overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 8px 10px 12px; }\nmain * { touch-action: pan-y; }\nh3 { margin: 12px 0 4px; font-size: 13px; color: #d9d2e4; }\nh3:first-child { margin-top: 0; }\np { margin: 4px 0; }\n.muted { color: #b0a8be; font-size: 12px; }\n.warn { color: #ffc46b; }\n.row { padding: 6px 0; border-top: 1px solid #3a3346; }\nmain > .row:first-child { border-top: 0; padding-top: 0; }\n.line { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }\n.line > .end { margin-left: auto; text-align: right; font-variant-numeric: tabular-nums; }\n.ko { color: #7fe3a0; font-weight: 700; }\n.maybe { color: #ffd479; font-weight: 700; }\n.t { display: inline-block; border-radius: 4px; padding: 0 5px; font-size: 11px; color: #fff; line-height: 17px; }\n.stepper { display: flex; align-items: center; gap: 10px; margin: 4px 0; }\n.stepper button {\n  width: 40px; height: 36px; border-radius: 8px; border: 1px solid #6c627c; background: #3a3346; color: #fff; font-size: 18px;\n}\n.stepper output { min-width: 48px; text-align: center; font-weight: 700; }\n';
+  var style_default = ':host { all: initial; }\n* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }\n.fab, .panel {\n  position: fixed; pointer-events: auto; color: #f3f1f7;\n  font: 13px/1.4 system-ui, "Noto Sans KR", sans-serif;\n}\n.fab {\n  width: 44px; height: 44px; border-radius: 50%; border: 2px solid #f3f1f7; background: #7a2f3a;\n  font-weight: 700; font-size: 15px; padding: 0; touch-action: none; opacity: .85; user-select: none;\n}\n.panel {\n  background: rgba(28, 24, 36, .93); border: 1px solid #6c627c; border-radius: 10px;\n  display: flex; flex-direction: column; overflow: hidden;\n}\n.panel[hidden] { display: none; }\nnav { display: flex; flex: none; border-bottom: 1px solid #4a4257; }\nnav button {\n  flex: 1; min-height: 40px; background: none; border: 0; border-bottom: 2px solid transparent;\n  color: #b9b1c6; font: inherit; padding: 0 4px;\n}\nnav button[aria-selected="true"] { color: #fff; border-bottom-color: #e8808c; font-weight: 700; }\nnav .close { flex: 0 0 44px; font-size: 18px; }\nmain { overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 8px 10px 12px; }\nmain * { touch-action: pan-y; }\nh3 { margin: 12px 0 4px; font-size: 13px; color: #d9d2e4; }\nh3:first-child { margin-top: 0; }\np { margin: 4px 0; }\n.muted { color: #b0a8be; font-size: 12px; }\n.warn { color: #ffc46b; }\n.row { padding: 6px 0; border-top: 1px solid #3a3346; }\nmain > .row:first-child { border-top: 0; padding-top: 0; }\n.line { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }\n.line > .end { margin-left: auto; text-align: right; font-variant-numeric: tabular-nums; }\n.t { display: inline-block; border-radius: 4px; padding: 0 5px; font-size: 11px; color: #fff; line-height: 17px; }\n.stepper { display: flex; align-items: center; gap: 10px; margin: 4px 0; }\n.stepper button {\n  width: 40px; height: 36px; border-radius: 8px; border: 1px solid #6c627c; background: #3a3346; color: #fff; font-size: 18px;\n}\n.stepper output { min-width: 48px; text-align: center; font-weight: 700; }\n.pick { background: #2f7d4f; color: #fff; border-radius: 4px; padding: 0 5px; font-size: 11px; font-weight: 700; }\n.src { border: 1px solid; border-radius: 4px; padding: 0 4px; font-size: 11px; }\n.src.game { color: #7fe3a0; }\n.src.community { color: #a9c7ff; }\nsummary { padding: 9px 0; font-weight: 700; }\ndetails { border-bottom: 1px solid #4a4257; }\n.toggle { display: flex; gap: 8px; margin-bottom: 6px; }\n.toggle button { flex: 1; min-height: 38px; border-radius: 8px; border: 1px solid #6c627c; background: none; color: #b9b1c6; font: inherit; }\n.toggle button[aria-pressed="true"] { background: #7a2f3a; color: #fff; font-weight: 700; }\na { color: #a9c7ff; display: inline-block; padding: 5px 0; }\nfooter { flex: none; padding: 3px 10px; border-top: 1px solid #4a4257; color: #b0a8be; font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n';
 
   // src/ui.js
   var STORAGE_KEY = "pokerogue-assistant";
@@ -537,58 +669,52 @@
   var esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
   var badge = (t) => t in TYPE_NAMES ? `<span class="t" style="background:${TYPE_COLORS[t]}">${TYPE_NAMES[t]}</span>` : "";
   var badges = (types) => types.map(badge).join(" ");
-  var range = (a, b) => a === b ? `${a}` : `${a}~${b}`;
-  var percent = (v, max) => {
-    const p = v / max * 100;
-    return p >= 1e3 ? "999+" : p < 10 ? p.toFixed(1) : String(Math.round(p));
-  };
-  function koLabel(r) {
-    if (r.koChance === 1) return `<span class="ko">확정 1타</span>`;
-    if (r.koChance === null) return `<span class="maybe">1타 가능</span>`;
-    if (r.koChance > 0) return `<span class="maybe">1타 ${Math.round(r.koChance * 100)}%</span>`;
-    if (!r.turns) return "";
-    const [fast, slow] = r.turns;
-    if (fast === null) return "99타 초과";
-    return `${slow === null ? `${fast}타 이상` : range(fast, slow) + "타"}`;
+  var TIERS = ["커먼", "그레이트", "울트라", "로그", "마스터", "럭셔리"];
+  var won = (v) => `₽${v.toLocaleString("en-US")}`;
+  function shopView(scene) {
+    const data = adviseShop(scene);
+    if (!data) return `<p class="muted">전투에서 이겨 보상을 고르는 화면이 되면 추천이 표시됩니다.</p>`;
+    const to = (t) => t ? ` → ${esc(t)}` : "";
+    return `<h3>보상 추천</h3>
+    ${data.rewards.map((r, i) => `<div class="row"><div class="line">${i === 0 && r.score >= 30 ? `<span class="pick">추천</span>` : ""}
+      <b>${esc(r.name)}</b>${to(r.target)}<span class="end">${r.score}점</span></div>
+      <div class="muted">왼쪽에서 ${r.index + 1}번째 · ${TIERS[r.tier] ?? ""} · ${esc(r.reason)}</div></div>`).join("")}
+    ${data.reroll ? `<p class="${data.reroll.reroll ? "warn" : "muted"}">${data.reroll.text}</p>` : ""}
+    <h3>유료 상점</h3>
+    ${data.plan.map((p) => `<div class="line"><b>${esc(p.name)}</b>${to(p.target)} <span class="muted">${esc(p.reason)}</span><span class="end">${won(p.cost)}</span></div>`).join("") || `<p>지금 꼭 살 것은 없습니다. 돈을 아끼세요.</p>`}
+    ${data.plan.length ? `<p class="warn">보상을 고르면 상점이 닫힙니다. 유료 물건을 먼저 사세요.</p>` : ""}
+    <p class="muted">에이스는 레벨이 가장 높은 ${esc(data.carry)} 기준입니다. 점수는 공략의 우선순위에 웨이브와 파티 상태를 더한 참고값입니다.</p>`;
   }
-  function resultLine(r, target) {
-    switch (r.kind) {
-      case "status":
-        return `<span class="muted">변화 기술</span>`;
-      case "random":
-        return `<span class="muted">위력이 무작위라 예측 불가</span>`;
-      case "immune":
-        return `<span class="muted">효과 없음</span>`;
-      case "counter":
-        return `받은 피해의 ${r.multiplier}배`;
-      case "ohko":
-        return r.fails ? `<span class="warn">상대 레벨이 높아 실패</span>` : `<span class="maybe">일격기</span>`;
-      case "error":
-        return `<span class="warn">계산 실패</span>`;
-    }
-    const notes = [];
-    if (r.effectiveness !== 1 && !r.fixed) notes.push(`상성 ×${r.effectiveness}`);
-    if (r.hits[1] > 1) notes.push(`${range(...r.hits)}회 합계`);
-    if (r.crit) notes.push(`급소 최대 ${r.crit}`);
-    if (r.shielded !== null) notes.push(`<span class="warn">실드로 최대 ${r.shielded}만 깎임</span>`);
-    return `<b>${range(r.low, r.high)}</b> (${range(percent(r.low, target.maxHp), percent(r.high, target.maxHp))}%) ${koLabel(r)}
-    ${notes.length ? `<div class="muted">${notes.join(" · ")}</div>` : ""}`;
+  var tipList = (tips) => tips.map(([kind, text]) => `<div class="row"><span class="src ${kind}">${kind === "game" ? "게임 확인" : "커뮤니티"}</span> ${esc(text)}</div>`).join("");
+  function stagesView(stages, wave) {
+    const now = wave ? currentStage(stages, wave) : null;
+    return stages.map((s) => `<details data-key="${s.from}-${s.to}"${s === now || !now && s === stages[0] ? " open" : ""}>
+    <summary>${s.from}~${s.to} ${esc(s.title)}${s === now ? ` <span class="pick">지금</span>` : ""}</summary>${tipList(s.tips)}</details>`).join("");
   }
-  function battleView(data) {
-    if (!data) return `<p class="muted">전투에서 행동을 고를 차례가 되면 예상 데미지가 표시됩니다.</p>`;
-    const targets = data.targets.map((t) => {
-      const p = defenseProfile(t.types);
-      return `<div class="row"><div class="line"><b>${esc(t.name)}</b> Lv.${t.level} ${badges(t.types)}
-      <span class="end">HP ${percent(t.hp, t.maxHp)}%${t.shields ? ` · 실드 ${t.shields}` : ""}</span></div>
-      <div class="line"><span class="muted">약점</span> ${badges([...p.quad, ...p.weak]) || "없음"}</div>
-      <div class="muted">${t.ability ? `특성 ${esc(t.ability)}` : "특성 미확인 (예측에 반영 안 됨)"}</div></div>`;
-    });
-    const users = data.users.map((u) => `<h3>${esc(u.name)}의 기술</h3>${u.moves.map((m) => `
-    <div class="row"><div class="line">${badge(m.type)} <b>${esc(m.name)}</b>
-      <span class="end muted">${m.accuracy > 0 ? `명중 ${m.accuracy} · ` : ""}PP ${m.ppLeft}</span></div>
-      ${m.results.map((r, i) => `<div>${data.targets.length > 1 ? `<span class="muted">→ ${esc(data.targets[i].name)}</span> ` : ""}${resultLine(r, data.targets[i])}</div>`).join("")}
-    </div>`).join("")}`);
-    return targets.join("") + users.join("") + `<p class="muted">비율은 최대 HP 기준입니다. 빗나감과 급소는 N타 계산에 넣지 않았습니다.</p>`;
+  function classicView(wave) {
+    const next = wave ? CLASSIC_WAVES.filter((w) => w.wave >= wave) : CLASSIC_WAVES;
+    return `${stagesView(CLASSIC, wave)}
+    <h3>${wave ? "남은 고정 배틀" : "고정 배틀"}</h3>
+    ${next.map((w) => `<div class="line"><span class="${w.hard ? "warn" : "muted"}">${w.wave}</span> ${esc(w.name)}
+      <span class="end muted">${w.reward ? `보상 ${w.reward}` : ""}</span></div>`).join("")}`;
+  }
+  function guideView(scene, members, state) {
+    const mode = scene.gameMode;
+    const playing = members.length > 0;
+    const live = playing && (mode.isEndless ? "endless" : mode.isClassic ? "classic" : null);
+    const shown = state.guide ?? live ?? "classic";
+    const wave = live === shown ? scene.currentBattle?.waveIndex : null;
+    const danger = wave && nextDanger(mode, wave);
+    return `<div class="toggle"><button data-guide="classic" aria-pressed="${shown === "classic"}">클래식</button>
+    <button data-guide="endless" aria-pressed="${shown === "endless"}">엔드리스</button></div>
+    ${danger ? `<p><b>${wave}웨이브</b> · 다음 고비 <b>${danger.wave}</b> ${esc(danger.name)} (${danger.wave - wave}웨이브 뒤)</p>` : ""}
+    ${shown === "classic" ? classicView(wave) : `${stagesView(ENDLESS, wave)}
+      <h3>최종 덱 역할</h3>
+      ${ENDLESS_ROLES.map((r) => `<div class="row"><div class="line"><b>${r.role}</b> ${esc(r.pick)}</div><div class="muted">${esc(r.detail)}</div></div>`).join("")}
+      ${wave ? endlessStatus(scene, members) : ""}`}
+    <h3>출처</h3>
+    <p class="muted">‘게임 확인’은 게임 소스 v1.12 기준, ‘커뮤니티’는 아래 공략의 의견입니다. 공략별 승률 통계는 공개된 것이 없습니다.</p>
+    ${SOURCES.map(([label, url]) => `<div><a href="${url}" target="_blank" rel="noreferrer">${esc(label)}</a></div>`).join("")}`;
   }
   function fusionRow(f) {
     const [hp, atk, def, spa, spd, spe] = f.stats;
@@ -623,8 +749,8 @@
     const best = bestPairing(members, count, scene.gameMode.isSplicedOnly);
     const kept = members.filter((m) => m.fused);
     const teamTypes = [...best.fusions.map((f) => f.types), ...best.solos.map((m) => m.types), ...kept.map((m) => m.types)];
-    const attacks = members.flatMap((m) => m.moves).filter((m) => m.category !== 2 && !m.hasAttr("FixedDamageAttr"));
-    const { shared, uncovered } = analyzeTeam(teamTypes, attacks.map((m) => m.type));
+    const attacks2 = members.flatMap((m) => m.moves).filter((m) => m.category !== 2 && !m.hasAttr("FixedDamageAttr"));
+    const { shared, uncovered } = analyzeTeam(teamTypes, attacks2.map((m) => m.type));
     const solo = (m) => `<div class="row line"><b>${esc(m.name)}</b> ${badges(m.types)}
     <span class="end muted">${m.fused ? "융합 완료" : "미융합"}</span></div>`;
     return `<h3>지금 파티로 만들 수 있는 최종 덱</h3>
@@ -636,14 +762,13 @@
     <p>${badges(uncovered) || "없음"}</p>
     <p class="muted">현재 파티가 가진 기술의 기본 타입 기준입니다. 융합하면 두 포켓몬의 기술 중 4개만 남깁니다.</p>`;
   }
-  function endlessView(scene, members) {
-    if (!scene.gameMode.isEndless) return `<p class="muted">엔드리스 모드에서만 표시됩니다.</p>`;
+  function endlessStatus(scene, members) {
     const wave = scene.currentBattle?.waveIndex ?? 1;
     const next = milestones(wave);
     const tokens = readTokens(scene);
     const mult = tokenMultipliers(tokens);
     const roles = members.flatMap((m) => m.moves.map((move) => ({ m, move, role: endlessRole(move) }))).filter((x) => x.role);
-    return `<h3>${wave}웨이브</h3>
+    return `<h3>다음 일정</h3>
     <div class="line">적 토큰 추가 <span class="end">${next.token.wave}웨이브 · ${next.token.draws}종 × ${next.token.stacks}개</span></div>
     <div class="line">무한다이노 보스 <span class="end">${next.minorBoss}웨이브</span></div>
     <div class="line">무한다이맥스 보스 <span class="end">${next.majorBoss}웨이브</span></div>
@@ -654,7 +779,7 @@
     <h3>피해 감소 토큰을 무시하는 기술</h3>
     ${roles.map((x) => `<div class="line"><b>${esc(x.move.name)}</b> ${esc(x.m.name)}<span class="end">${x.role}</span></div>`).join("") || `<p class="warn">파티에 없습니다. 웨이브가 오를수록 일반 공격은 약해지므로 HP 절반(분노의앞니 계열)이나 반사(메탈버스트 계열) 기술을 준비하세요.</p>`}`;
   }
-  var TABS = { battle: "전투", fusion: "융합", deck: "최종 덱", endless: "엔드리스" };
+  var TABS = { shop: "상점", guide: "공략", fusion: "융합", deck: "최종 덱" };
   function loadState() {
     try {
       return JSON.parse(localStorage.getItem(STORAGE_KEY)) ?? {};
@@ -663,11 +788,11 @@
     }
   }
   function mountOverlay(getScene) {
-    const state = { tab: "battle", open: false, target: MAX_SPLICED, x: 8, y: 8, ...loadState() };
-    if (!(state.tab in TABS)) state.tab = "battle";
+    const state = { tab: "shop", open: false, target: MAX_SPLICED, x: 8, y: 8, ...loadState() };
+    if (!(state.tab in TABS)) state.tab = "shop";
     const save = () => {
       try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...state, guide: void 0 }));
       } catch {
       }
     };
@@ -678,7 +803,7 @@
     root.innerHTML = `<style>${style_default}</style>
     <button class="fab" aria-label="어시스턴트 열기">도움</button>
     <section class="panel" hidden><nav role="tablist">${Object.entries(TABS).map(([id, label]) => `<button role="tab" data-tab="${id}">${label}</button>`).join("")}
-      <button class="close" aria-label="닫기">×</button></nav><main></main></section>`;
+      <button class="close" aria-label="닫기">×</button></nav><main></main><footer></footer></section>`;
     document.body.append(host);
     for (const type of [
       "touchstart",
@@ -699,8 +824,8 @@
     const fab = root.querySelector(".fab");
     const panel = root.querySelector(".panel");
     const main = root.querySelector("main");
+    const status = root.querySelector("footer");
     let lastHtml = "";
-    let lastBattle = null;
     function layout() {
       const { innerWidth: w, innerHeight: h } = window;
       fab.style.left = `${Math.max(0, Math.min(state.x, w - 44))}px`;
@@ -720,16 +845,22 @@
     function view() {
       const scene = getScene();
       if (!scene) return `<p class="muted">게임을 불러오는 중입니다. 계속 이 문구가 보이면 페이지를 새로고침하세요.</p>`;
-      if (state.tab === "battle") {
-        const data = predictBattle(scene);
-        if (data) lastBattle = data;
-        else if (!scene.currentBattle) lastBattle = null;
-        return battleView(lastBattle);
-      }
+      if (state.tab === "shop") return shopView(scene);
       const members = scene.getPlayerParty().map(readMember);
       if (state.tab === "fusion") return fusionView(scene, members, state.target);
       if (state.tab === "deck") return deckView(scene, members, state.target);
-      return endlessView(scene, members);
+      return guideView(scene, members, state);
+    }
+    let lastError = "";
+    const noteError = (e) => {
+      lastError = String(e.reason ?? e.message ?? "").slice(0, 120);
+    };
+    window.addEventListener("error", noteError);
+    window.addEventListener("unhandledrejection", noteError);
+    function statusLine() {
+      const scene = getScene();
+      const phase = scene?.phaseManager.getCurrentPhase()?.phaseName ?? "-";
+      return `${scene?.currentBattle?.waveIndex ?? "-"}웨이브 · ${phase}${lastError ? ` · 오류: ${lastError}` : ""}`;
     }
     function render() {
       if (!state.open) return;
@@ -741,8 +872,11 @@
         html = `<p class="warn">정보를 읽지 못했습니다. 게임이 업데이트되어 어시스턴트 수정이 필요할 수 있습니다.</p><p class="muted">${esc(error)}</p>`;
       }
       if (html !== lastHtml) {
+        const opened = new Map([...main.querySelectorAll("details")].map((d) => [d.dataset.key, d.open]));
         main.innerHTML = lastHtml = html;
+        for (const d of main.querySelectorAll("details")) d.open = opened.get(d.dataset.key) ?? d.open;
       }
+      status.textContent = statusLine();
     }
     function sync() {
       panel.hidden = !state.open;
@@ -766,6 +900,11 @@
       sync();
     });
     main.addEventListener("click", (e) => {
+      const guide = e.target.closest("[data-guide]")?.dataset.guide;
+      if (guide) {
+        state.guide = guide;
+        sync();
+      }
       const step = Number(e.target.closest("[data-step]")?.dataset.step);
       if (step) {
         state.target = Math.max(1, Math.min(PARTY_MAX, state.target + step));

@@ -1,5 +1,5 @@
 // 사용법: npm run test:e2e -- <pokerogue dist 경로>
-// 실제 게임 빌드를 모바일 화면으로 띄워 엔드리스를 시작하고, 오버레이의 예측 범위와 실제 데미지를 비교한다.
+// 실제 게임 빌드를 모바일 화면으로 띄워 한 웨이브를 이긴 뒤, 보상 화면의 추천과 공략 탭을 확인한다.
 import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { launch } from "./harness.mjs";
@@ -62,14 +62,6 @@ try {
     for (const p of window.__scene.getPlayerParty()) [33, 89, 162, 331].forEach((id, i) => p.setMove(i, id));
   });
 
-  // 비교를 흔드는 요인을 없앤다: 상대는 튀어오르기만 쓰고, 특성은 확인된 것으로 둔다.
-  const enemy = await page.evaluate(() => {
-    const [target] = window.__scene.getEnemyField();
-    for (let i = 0; i < 4; i++) target.setMove(i, 150);
-    target.waveData.abilityRevealed = true;
-    return `${target.name} / ${target.getAbility().name}`;
-  });
-
   if (bookmarklet) {
     const nativeCall = await page.evaluateHandle(() => Function.prototype.call);
     await inject();
@@ -79,11 +71,7 @@ try {
   }
   await page.getByRole("button", { name: "어시스턴트 열기" }).tap();
   const panel = page.locator("#pokerogue-assistant main");
-  await panel.getByText("의 기술").first().waitFor();
-  await shot("battle");
-  const text = await panel.innerText();
-  let [, low, high] = text.match(/몸통박치기[\s\S]*?\n(\d+)(?:~(\d+))? \(/).map(Number);
-  high ||= low;
+  await panel.getByText("보상을 고르는 화면이 되면").waitFor();
 
   // 패널이 조작 버튼을 가리지 않는다
   const covered = await page.evaluate(() => {
@@ -98,44 +86,46 @@ try {
   // 패널을 눌러도 게임 입력으로 새지 않는다
   const cursor = () => page.evaluate(() => [window.__scene.ui.mode, window.__scene.ui.getCursor?.()]);
   const before = await cursor();
-  for (const tab of ["융합", "최종 덱", "엔드리스"]) {
+  for (const tab of ["공략", "융합", "최종 덱"]) {
     await page.getByRole("tab", { name: tab }).tap();
     await page.waitForTimeout(150);
     await shot(tab);
     console.log(`--- ${tab}\n${await panel.innerText()}`);
   }
   assert.deepEqual(await cursor(), before);
-  await page.getByRole("tab", { name: "전투" }).tap();
+  await page.getByRole("tab", { name: "공략" }).tap();
+  await page.getByRole("button", { name: "클래식" }).tap();
+  await panel.getByText("라이벌 6").waitFor();
+  await page.getByRole("tab", { name: "상점" }).tap();
 
-  // 실제로 몸통박치기를 쓴다. 급소가 아닐 때의 값을 비교한다.
-  const dealt = await page.evaluate(() => new Promise(resolve => {
+  // 이긴 뒤 보상 화면: 부상과 기절을 만들어 두고 추천을 확인한다.
+  await page.evaluate(() => {
     const scene = window.__scene;
-    const [target] = scene.getEnemyField();
-    const original = target.getAttackDamage;
-    target.getAttackDamage = function (args) {
-      const result = original.call(this, args);
-      if (args.simulated === false) {
-        target.getAttackDamage = original;
-        resolve({ damage: result.damage, crit: args.isCritical });
-      }
-      return result;
-    };
-    target.getCriticalHitResult = () => false;
-    const phase = scene.phaseManager.getCurrentPhase();
-    // 실패했을 때 원인을 볼 수 있도록 지나간 페이즈를 기록한다.
-    window.__phases = [];
-    let previous;
-    setInterval(() => {
-      const current = scene.phaseManager.getCurrentPhase();
-      if (current !== previous) window.__phases.push((previous = current)?.phaseName);
-    }, 30);
-    phase.handleCommand(0, 0, 1);
-    setTimeout(() => resolve(null), 25000);
-  }));
-  console.log(`${enemy}: 예측 ${low}~${high}, 실제`, dealt);
-  if (!dealt) await shot("no-damage");
-  assert(dealt, `제한 시간 안에 데미지가 계산되지 않음 (${await page.evaluate(() => window.__phases.join(" > "))})`);
-  assert(dealt.damage >= low && dealt.damage <= high, "실제 데미지가 예측 범위를 벗어남");
+    const party = scene.getPlayerParty();
+    scene.money = 50000;
+    party[2].hp = 0;
+    party[2].doSetStatus?.(7);
+    party[3].hp = 5;
+    for (const e of scene.getEnemyField()) e.hp = 1;
+    scene.phaseManager.getCurrentPhase().handleCommand(0, 0, 1);
+  });
+  await advanceTo("SelectModifierPhase");
+  await panel.getByText("보상 추천").waitFor();
+  await page.waitForTimeout(1500);
+  await shot("shop");
+  const text = await panel.innerText();
+  console.log(`--- 상점\n${text}`);
+  const names = await page.evaluate(() => window.__scene.phaseManager.getCurrentPhase().typeOptions.map(o => o.type.name));
+  assert(names.length >= 3);
+  for (const n of names) assert(text.includes(n), `보상 ${n}이(가) 추천 목록에 없음`);
+  assert.match(text, /유료 상점[\s\S]*기절/);
+  // 추천을 보고 나서도 게임이 이어진다: 첫 보상을 고르거나 건너뛰어 다음 웨이브로 간다.
+  await page.evaluate(() => {
+    const scene = window.__scene;
+    scene.ui.setMode(0).then(() => scene.phaseManager.shiftPhase());
+  });
+  await advanceTo("CommandPhase");
+  assert.equal(await page.evaluate(() => window.__scene.currentBattle.waveIndex), 2);
   assert.deepEqual(errors, []);
   console.log("E2E 통과");
 } finally {

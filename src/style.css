@@ -31,11 +31,20 @@ p { margin: 4px 0; }
 main > .row:first-child { border-top: 0; padding-top: 0; }
 .line { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
 .line > .end { margin-left: auto; text-align: right; font-variant-numeric: tabular-nums; }
-.ko { color: #7fe3a0; font-weight: 700; }
-.maybe { color: #ffd479; font-weight: 700; }
 .t { display: inline-block; border-radius: 4px; padding: 0 5px; font-size: 11px; color: #fff; line-height: 17px; }
 .stepper { display: flex; align-items: center; gap: 10px; margin: 4px 0; }
 .stepper button {
   width: 40px; height: 36px; border-radius: 8px; border: 1px solid #6c627c; background: #3a3346; color: #fff; font-size: 18px;
 }
 .stepper output { min-width: 48px; text-align: center; font-weight: 700; }
+.pick { background: #2f7d4f; color: #fff; border-radius: 4px; padding: 0 5px; font-size: 11px; font-weight: 700; }
+.src { border: 1px solid; border-radius: 4px; padding: 0 4px; font-size: 11px; }
+.src.game { color: #7fe3a0; }
+.src.community { color: #a9c7ff; }
+summary { padding: 9px 0; font-weight: 700; }
+details { border-bottom: 1px solid #4a4257; }
+.toggle { display: flex; gap: 8px; margin-bottom: 6px; }
+.toggle button { flex: 1; min-height: 38px; border-radius: 8px; border: 1px solid #6c627c; background: none; color: #b9b1c6; font: inherit; }
+.toggle button[aria-pressed="true"] { background: #7a2f3a; color: #fff; font-weight: 700; }
+a { color: #a9c7ff; display: inline-block; padding: 5px 0; }
+footer { flex: none; padding: 3px 10px; border-top: 1px solid #4a4257; color: #b0a8be; font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
