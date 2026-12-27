@@ -212,7 +212,7 @@ export function planPurchases(shop, ctx) {
   const buy = (option, who, reason) => {
     if (!option || option.cost > budget) return false;
     budget -= option.cost;
-    plan.push({ name: option.type.name, cost: option.cost, target: who && name(who), reason });
+    plan.push({ name: option.type.name, cost: option.cost, target: who && name(who), reason, fainted: fainted(who) });
     return true;
   };
   const find = id => shop.find(o => itemId(o.type) === id);

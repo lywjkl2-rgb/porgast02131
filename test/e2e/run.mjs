@@ -51,6 +51,7 @@ try {
     const scene = window.__scene;
     // 대상 선택이 끼지 않도록 싱글 배틀로 고정
     scene.getDoubleBattleChance = () => 1e9;
+    scene.gameSpeed = 5;
     scene.ui.setMode(0);
     scene.sessionSlotId = 4;
     scene.phaseManager.getCurrentPhase().initBattle([445, 212, 6, 143].map(speciesId => ({
@@ -112,7 +113,7 @@ try {
   // 패널을 눌러도 게임 입력으로 새지 않는다
   const cursor = () => page.evaluate(() => [window.__scene.ui.mode, window.__scene.ui.getCursor?.()]);
   const before = await cursor();
-  for (const tab of ["공략", "융합", "최종 덱"]) {
+  for (const tab of ["공략", "융합", "최종 덱", "기록"]) {
     await page.getByRole("tab", { name: tab }).click();
     await page.waitForTimeout(150);
     await shot(tab);
@@ -145,13 +146,60 @@ try {
   assert(names.length >= 3);
   for (const n of names) assert(text.includes(n), `보상 ${n}이(가) 추천 목록에 없음`);
   assert.match(text, /유료 상점[\s\S]*기절/);
-  // 추천을 보고 나서도 게임이 이어진다: 첫 보상을 고르거나 건너뛰어 다음 웨이브로 간다.
-  await page.evaluate(() => {
+  // 유료 상점에서 상처약을 사고 두 번째 보상을 고른다. 게임이 실제로 쓰는 함수를 부른다.
+  const picked = await page.evaluate(() => {
     const scene = window.__scene;
-    scene.ui.setMode(0).then(() => scene.phaseManager.shiftPhase());
+    const phase = scene.phaseManager.getCurrentPhase();
+    const party = scene.getPlayerParty();
+    const potion = scene.ui.handlers[6].shopOptionsRows.flat()[0].modifierTypeOption;
+    phase.applyModifier(potion.type.newModifier(party[3]), potion.cost, true);
+    const { type } = phase.typeOptions[1];
+    // 기술머신은 배우기 화면으로 넘어가므로 몬스터볼로 바꾼 뒤 고른다.
+    const plain = typeof type.selectFilter === "function" ? null : type;
+    const chosen = plain ?? phase.typeOptions.find(o => typeof o.type.selectFilter !== "function")?.type;
+    if (chosen) phase.applyModifier(chosen.newModifier());
+    else scene.ui.setMode(0).then(() => scene.phaseManager.shiftPhase());
+    return chosen?.name ?? null;
   });
   await advanceTo("CommandPhase");
   assert.equal(await page.evaluate(() => window.__scene.currentBattle.waveIndex), 2);
+
+  // 2웨이브에서 모두 쓰러뜨려 런을 끝내고 기록을 확인한다.
+  await page.evaluate(() => {
+    const scene = window.__scene;
+    const [foe] = scene.getEnemyField();
+    for (let i = 0; i < 4; i++) foe.setMove(i, 33);
+    foe.getAccuracyMultiplier = () => 100;
+    for (const p of scene.getPlayerParty()) {
+      for (let i = 0; i < 4; i++) p.setMove(i, 150);
+      if (p !== scene.getPlayerPokemon()) p.hp = 0;
+    }
+    scene.getPlayerPokemon().hp = 1;
+    scene.phaseManager.getCurrentPhase().handleCommand(0, 0, 1);
+  });
+  await advanceTo("GameOverPhase");
+  await page.waitForTimeout(700);
+  await page.getByRole("tab", { name: "기록" }).click();
+  await panel.getByText("2웨이브 · 패배").first().waitFor();
+  await panel.getByText("웨이브별 기록").click();
+  await page.waitForTimeout(300);
+  await shot("history");
+  const log = await panel.innerText();
+  console.log(`--- 기록\n${log}`);
+  assert.match(log, /한카리아스 쓰러짐 · .+의 몸통박치기/);
+  assert.match(log, /구매 상처약/);
+  if (picked) assert(log.includes(`보상 ${picked}`), `고른 보상 ${picked}이(가) 기록에 없음`);
+  // 새로고침해도 남는다
+  const saved = await page.evaluate(() => new Promise((resolve, reject) => {
+    const open = indexedDB.open("pokerogue-assistant");
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const all = open.result.transaction("runs").objectStore("runs").getAll();
+      all.onsuccess = () => resolve(all.result);
+    };
+  }));
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].result, "loss");
   assert.deepEqual(errors, []);
   console.log("E2E 통과");
 } finally {

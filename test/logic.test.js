@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { CLASSIC, CLASSIC_WAVES, currentStage, ENDLESS, nextDanger } from "../src/guide.js";
+import { createRecorder, matchRun, prune } from "../src/history.js";
+import { review, shopStats } from "../src/review.js";
 import { combine, planPurchases, rate, rerollAdvice } from "../src/shop.js";
 import { milestones, tokensAt } from "../src/endless.js";
 import { analyzeTeam, bestPairing, fuseTypes, rankFusions, splicerPlan } from "../src/fusion.js";
@@ -132,4 +134,101 @@ test("공략 구간은 빈틈없이 이어진다", () => {
   assert.equal(nextDanger({ isClassic: true }, 45).wave, 55);
   assert.equal(nextDanger({ isEndless: true }, 250).wave, 500);
   assert.equal(CLASSIC_WAVES.at(-1).wave, 200);
+});
+
+const makeRun = (over = {}) => ({
+  id: "a", key: "s:0", started: 1, updated: 1, from: 1, wave: 55, mode: "classic", result: "loss", retries: 0, money: 0, unit: 500,
+  losses: [], party: [{ name: "가", level: 60, carry: true, types: [9] }, { name: "나", level: 40, types: [6, 2] }, { name: "다", level: 38, types: [2] }], waves: {}, ...over,
+});
+const texts = notes => notes.map(n => n[1]).join("\n");
+
+test("피드백: 원인·상점·파티를 근거와 함께 짚는다", () => {
+  const zap = { name: "가", foe: "피카츄", move: "10만볼트", type: 12 };
+  const waves = {
+    20: { faints: [], foes: [], shop: { bought: [], options: [{ name: "지도", score: 82 }, { name: "몬스터볼", score: 20 }], picked: { name: "몬스터볼", score: 20 }, unrevived: 1 } },
+    55: { faints: [zap, zap, { ...zap, name: "다" }], foes: [] },
+  };
+  const run = makeRun({ waves, money: 4000, losses: [{ wave: 55, foes: [], faints: waves[55].faints }] });
+  const text = texts(review(run));
+  assert.match(text, /전기 타입 기술에 3번/);
+  assert.match(text, /2마리가 이 타입에 약합니다/);
+  assert.match(text, /51~60웨이브에서 3번.*라이벌 3/);
+  assert.match(text, /몬스터볼\(20점\) 대신 지도\(82점\)/);
+  assert.match(text, /살릴 돈이 있었는데.*1번/);
+  assert.match(text, /₽4,000을 남기고/);
+  assert.match(text, /레벨 차이/);
+  assert.equal(shopStats(run).followed, 0);
+  assert.deepEqual(review(makeRun({ result: null, wave: 2 })), []);
+});
+
+test("피드백: 지난 런과 비교한다", () => {
+  const past = makeRun({ id: "b", started: 0, wave: 52 });
+  const text = texts(review(makeRun(), [past]));
+  assert.match(text, /52웨이브에서 55웨이브로/);
+  assert.match(text, /51~60웨이브에서 진 런이 2번/);
+});
+
+test("런 이어 기록하기와 새로 시작하기", () => {
+  const run = makeRun({ result: null });
+  assert.equal(matchRun([run], "s:0", 56), run);
+  assert.equal(matchRun([run], "s:0", 51), run); // 서버 세이브가 조금 뒤로 간 경우
+  assert.equal(matchRun([run], "s:0", 1), null);
+  assert.equal(matchRun([run], "other", 56), null);
+  assert.equal(matchRun([makeRun()], "s:0", 55).id, "a"); // 재도전
+  assert.equal(matchRun([makeRun()], "s:0", 3), null);
+});
+
+test("웨이브 기록은 상한을 지키고 쓰러진 웨이브를 남긴다", () => {
+  const waves = Object.fromEntries(Array.from({ length: 450 }, (_, i) => [i + 1, { faints: i < 10 ? [{}] : [] }]));
+  prune(waves);
+  assert.equal(Object.keys(waves).length, 400);
+  assert(waves[1] && !waves[11] && waves[450]);
+});
+
+test("기록기: 패배, 재도전, 접속을 끊었다 이어 하기", () => {
+  const mon = label => ({ ...fighter(label), id: label, turnData: { attacksReceived: [] } });
+  const ace = mon("에이스");
+  const foe = { ...mon("구구"), id: 7, getMoveset: () => [{ getMove: () => ({ id: 33, name: "몸통박치기", type: 0 }) }] };
+  let phase;
+  const battle = wave => ({ waveIndex: wave, turn: 1, battleType: 0, playerFaintsHistory: [] });
+  const scene = {
+    seed: "s", money: 0, modifiers: [], gameMode: { modeId: 0, isClassic: true, getName: () => "클래식" },
+    currentBattle: battle(1), phaseManager: { getCurrentPhase: () => phase }, getPlayerParty: () => [ace],
+    getEnemyParty: () => [foe], getEnemyField: () => [foe], getWaveMoneyAmount: () => 100, ui: { handlers: [] },
+  };
+  const saved = new Map();
+  const store = { put: async r => saved.set(r.id, structuredClone(r)), remove: async id => saved.delete(id) };
+  const go = name => {
+    phase = { phaseName: name };
+    recorder.tick();
+  };
+  let recorder = createRecorder(() => scene, store, []);
+  go("TitlePhase");
+  assert.equal(recorder.current, null);
+  go("CommandPhase");
+  scene.currentBattle = battle(2);
+  go("CommandPhase");
+  ace.turnData.attacksReceived = [{ move: 33, sourceId: 7 }];
+  scene.currentBattle.playerFaintsHistory.push({ pokemon: ace, turn: 1 });
+  go("GameOverPhase");
+  const run = recorder.current;
+  assert.equal(run.result, "loss");
+  assert.deepEqual(run.waves[2].faints, [{ name: "에이스", foe: "구구", move: "몸통박치기", type: 0 }]);
+
+  // 재도전하면 같은 런으로 이어지고, 진 기록은 losses에 남는다
+  scene.currentBattle = battle(2);
+  go("CommandPhase");
+  assert.equal(recorder.current, run);
+  assert.deepEqual([run.result, run.retries, run.waves[2].faints.length, run.losses[0].faints.length], [null, 1, 0, 1]);
+  recorder.flush();
+
+  // 새로고침 뒤 저장된 런에 이어서 적는다
+  recorder = createRecorder(() => scene, store, [...saved.values()]);
+  scene.currentBattle = battle(3);
+  go("CommandPhase");
+  assert.equal(recorder.runs.length, 1);
+  assert.equal(recorder.current.id, run.id);
+  assert.deepEqual(Object.keys(recorder.current.waves), ["1", "2", "3"]);
+  recorder.remove(run.id);
+  assert.equal(saved.size, 0);
 });

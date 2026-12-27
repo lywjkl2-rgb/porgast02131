@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         포켓로그 어시스턴트
 // @namespace    https://github.com/lywjkl2-rgb/porgast02131
-// @version      0.3.0
-// @description  예상 데미지, 융합 조합, 유전자쐐기, 엔드리스 정보를 보여주는 읽기 전용 오버레이
+// @version      0.4.0
+// @description  상점 추천, 공략, 융합 조합, 플레이 기록과 피드백을 보여주는 오버레이
 // @match        https://pokerogue.net/*
 // @run-at       document-start
 // @inject-into  page
@@ -57,258 +57,6 @@
   function getBattleScene(game) {
     const scene = game?.scene?.getScene?.("battle");
     return scene?.gameMode && scene.phaseManager ? scene : null;
-  }
-
-  // src/endless.js
-  var FINAL_WAVE = 5850;
-  var DAMAGE_TOKEN = 1.05;
-  var REDUCTION_TOKEN = 0.975;
-  function tokensAt(wave) {
-    return { draws: Math.ceil(wave / 250), stacks: wave % 1e3 === 0 ? 5 : wave % 250 === 0 ? 3 : 1 };
-  }
-  function milestones(wave) {
-    const next = (step) => Math.ceil(wave / step) * step;
-    const token = next(50);
-    return {
-      token: { wave: token, ...tokensAt(token) },
-      minorBoss: next(250),
-      majorBoss: next(1e3)
-    };
-  }
-  function readTokens(scene) {
-    return scene.findModifiers((m) => String(m.type?.id).startsWith("ENEMY_"), false).map((m) => ({ id: m.type.id, name: m.type.name, stacks: m.getStackCount() }));
-  }
-  function tokenMultipliers(tokens) {
-    const stacks = (id) => tokens.find((t) => t.id === id)?.stacks ?? 0;
-    return {
-      enemyDamage: DAMAGE_TOKEN ** stacks("ENEMY_DAMAGE_BOOSTER"),
-      myDamage: REDUCTION_TOKEN ** stacks("ENEMY_DAMAGE_REDUCTION")
-    };
-  }
-  function endlessRole(move) {
-    if (move.hasAttr("CounterDamageAttr")) return "반사";
-    if (move.hasAttr("TargetHalfHpDamageAttr")) return "HP 절반";
-    if (move.hasAttr("MatchHpAttr")) return "HP 맞추기";
-    if (move.hasAttr("FixedDamageAttr")) return "고정 피해";
-    if (move.hasAttr("OneHitKOAttr")) return "일격기 (보스에게는 무효)";
-    return null;
-  }
-
-  // src/types.js
-  var TYPE_NAMES = [
-    "노말",
-    "격투",
-    "비행",
-    "독",
-    "땅",
-    "바위",
-    "벌레",
-    "고스트",
-    "강철",
-    "불꽃",
-    "물",
-    "풀",
-    "전기",
-    "에스퍼",
-    "얼음",
-    "드래곤",
-    "악",
-    "페어리",
-    "스텔라"
-  ];
-  var TYPE_COLORS = [
-    "#8a8a6a",
-    "#b8382e",
-    "#7d6ad0",
-    "#94419a",
-    "#b08f3a",
-    "#9a8430",
-    "#7f8f1c",
-    "#644e88",
-    "#7a7a98",
-    "#d9691f",
-    "#4a78dd",
-    "#55a236",
-    "#c09a10",
-    "#e0406f",
-    "#4f9fa0",
-    "#6231e0",
-    "#5e4a3d",
-    "#c86a88",
-    "#3d8f8a"
-  ];
-  var TYPE_COUNT = 18;
-  var CHART = [
-    /* 노말 */
-    [[], [5, 8], [7]],
-    /* 격투 */
-    [[0, 5, 8, 14, 16], [2, 3, 6, 13, 17], [7]],
-    /* 비행 */
-    [[1, 6, 11], [5, 8, 12], []],
-    /* 독 */
-    [[11, 17], [3, 4, 5, 7], [8]],
-    /* 땅 */
-    [[3, 5, 8, 9, 12], [6, 11], [2]],
-    /* 바위 */
-    [[2, 6, 9, 14], [1, 4, 8], []],
-    /* 벌레 */
-    [[11, 13, 16], [1, 2, 3, 7, 8, 9, 17], []],
-    /* 고스트 */
-    [[7, 13], [16], [0]],
-    /* 강철 */
-    [[5, 14, 17], [8, 9, 10, 12], []],
-    /* 불꽃 */
-    [[6, 8, 11, 14], [5, 9, 10, 15], []],
-    /* 물 */
-    [[4, 5, 9], [10, 11, 15], []],
-    /* 풀 */
-    [[4, 5, 10], [2, 3, 6, 8, 9, 11, 15], []],
-    /* 전기 */
-    [[2, 10], [11, 12, 15], [4]],
-    /* 에스퍼 */
-    [[1, 3], [8, 13], [16]],
-    /* 얼음 */
-    [[2, 4, 11, 15], [8, 9, 10, 14], []],
-    /* 드래곤 */
-    [[15], [8], [17]],
-    /* 악 */
-    [[7, 13], [1, 16, 17], []],
-    /* 페어리 */
-    [[1, 15, 16], [3, 8, 9], []]
-  ];
-  function effectiveness(attack, defenders) {
-    const row = CHART[attack];
-    if (!row) {
-      return 1;
-    }
-    return defenders.reduce((m, d) => {
-      if (row[2].includes(d)) return 0;
-      if (row[0].includes(d)) return m * 2;
-      if (row[1].includes(d)) return m * 0.5;
-      return m;
-    }, 1);
-  }
-  function defenseProfile(types) {
-    const profile = { quad: [], weak: [], resist: [], immune: [] };
-    for (let t = 0; t < TYPE_COUNT; t++) {
-      const m = effectiveness(t, types);
-      if (m === 0) profile.immune.push(t);
-      else if (m >= 4) profile.quad.push(t);
-      else if (m > 1) profile.weak.push(t);
-      else if (m < 1) profile.resist.push(t);
-    }
-    return profile;
-  }
-
-  // src/fusion.js
-  var PARTY_MAX = 6;
-  var MAX_SPLICED = PARTY_MAX - 1;
-  function fuseTypes(base, material) {
-    const [b1, b2] = base;
-    const [m1, m2] = material;
-    let second = b2;
-    if (m2 != null && m2 !== b1) second = m2;
-    else if (m1 !== b1) second = m1;
-    return second == null || second === b1 ? [b1] : [b1, second];
-  }
-  function fuseStats(a, b) {
-    return a.map((v, i) => Math.ceil((v + b[i]) / 2));
-  }
-  function scoreMember(stats, types) {
-    const [hp, atk, def, spa, spd, spe] = stats;
-    const p = defenseProfile(types);
-    return Math.round(
-      hp + def + spd + spe + Math.max(atk, spa) - p.weak.length * 8 - p.quad.length * 30 + p.resist.length * 4 + p.immune.length * 12
-    );
-  }
-  function readMember(p) {
-    const form = p.getSpeciesForm(true);
-    const custom = p.customPokemonData?.types ?? [];
-    const fused = p.isFusion();
-    return {
-      id: p.id,
-      name: p.getNameToRender(),
-      level: p.level,
-      fused,
-      baseTypes: [custom[0] ?? form.type1, custom[1] ?? form.type2],
-      types: p.getTypes({ includeTeraType: false, bypassSummonData: true, ignoreThirdType: true }).filter((t) => t >= 0),
-      baseStats: fused ? fuseStats(form.baseStats, p.getFusionSpeciesForm(true).baseStats) : [...form.baseStats],
-      ability: p.getAbility(true).name,
-      passive: p.getPassiveAbility().name,
-      passiveActive: p.hasPassive(),
-      moves: p.getMoveset(true).map((pm) => pm.getMove())
-    };
-  }
-  function fuse(base, material) {
-    const stats = fuseStats(base.baseStats, material.baseStats);
-    const types = fuseTypes(base.baseTypes, material.baseTypes);
-    return {
-      base,
-      material,
-      stats,
-      types,
-      ability: material.ability,
-      passive: base.passive,
-      passiveActive: base.passiveActive,
-      level: base.level,
-      total: stats.reduce((a, b) => a + b, 0),
-      score: scoreMember(stats, types),
-      profile: defenseProfile(types)
-    };
-  }
-  function rankFusions(members) {
-    const free = members.filter((m) => !m.fused);
-    return free.flatMap((a) => free.filter((b) => b !== a).map((b) => fuse(a, b))).sort((x, y) => y.score - x.score);
-  }
-  function bestPairing(members, count, splicedOnly) {
-    const soloScore = (m) => scoreMember(splicedOnly ? m.baseStats.map((s) => Math.ceil(s / 2)) : m.baseStats, m.types);
-    let best = null;
-    const search = (rest, left, fusions, solos, score) => {
-      if (rest.length < left * 2) return;
-      if (left === 0) {
-        const all = [...solos, ...rest];
-        const total = score + all.reduce((sum, m) => sum + soloScore(m), 0);
-        if (!best || total > best.score) best = { score: total, fusions, solos: all };
-        return;
-      }
-      const [first, ...others] = rest;
-      for (const other of others) {
-        const a = fuse(first, other);
-        const b = fuse(other, first);
-        const pick = a.score >= b.score ? a : b;
-        search(others.filter((m) => m !== other), left - 1, [...fusions, pick], solos, score + pick.score);
-      }
-      search(others, left, fusions, [...solos, first], score);
-    };
-    search(members.filter((m) => !m.fused), count, [], [], 0);
-    return best;
-  }
-  function splicerPlan(members, target) {
-    const fused = members.filter((m) => m.fused).length;
-    const free = members.length - fused;
-    const splicers = Math.max(Math.min(target, MAX_SPLICED) - fused, 0);
-    return {
-      fused,
-      free,
-      splicers,
-      /** 직접 융합으로 채울 수 없어 융합체를 포획해야 하는 수 */
-      catches: target > MAX_SPLICED && fused < target ? 1 : 0,
-      /** 재료로 더 잡아야 하는 미융합 포켓몬 수 */
-      morePokemon: Math.max(splicers * 2 - free, 0),
-      /** 지금 파티 상태에서 보상에 쐐기가 나올 수 있는가 */
-      canAppear: free >= 2
-    };
-  }
-  function analyzeTeam(teamTypes, moveTypes) {
-    const shared = [];
-    const uncovered = [];
-    for (let t = 0; t < TYPE_COUNT; t++) {
-      const weak = teamTypes.filter((types) => effectiveness(t, types) > 1).length;
-      const safe = teamTypes.filter((types) => effectiveness(t, types) < 1).length;
-      if (weak >= 2 && weak > safe) shared.push({ type: t, weak, safe });
-      if (!moveTypes.some((m) => effectiveness(m, [t]) > 1)) uncovered.push(t);
-    }
-    return { shared: shared.sort((a, b) => b.weak - b.safe - (a.weak - a.safe)), uncovered };
   }
 
   // src/guide.js
@@ -587,7 +335,7 @@
     const buy = (option, who, reason) => {
       if (!option || option.cost > budget) return false;
       budget -= option.cost;
-      plan.push({ name: option.type.name, cost: option.cost, target: who && name(who), reason });
+      plan.push({ name: option.type.name, cost: option.cost, target: who && name(who), reason, fainted: fainted(who) });
       return true;
     };
     const find = (id) => shop.find((o) => itemId(o.type) === id);
@@ -615,10 +363,10 @@
     const kept = best && covered(best) ? plan.filter((p) => p.target !== best.target) : plan;
     return { rewards: sort([...rewards]), plan: kept, left: wallet - kept.reduce((sum, p) => sum + p.cost, 0) };
   }
-  function rerollAdvice(best, cost, money) {
+  function rerollAdvice(best, cost, money2) {
     if (!(cost >= 0)) return null;
-    if (cost > money) return { reroll: false, text: "리롤할 돈이 부족합니다." };
-    if (best < 50 && cost <= money * 0.25) return { reroll: true, text: `좋은 보상이 없습니다. 리롤(₽${cost.toLocaleString("en-US")})을 고려하세요.` };
+    if (cost > money2) return { reroll: false, text: "리롤할 돈이 부족합니다." };
+    if (best < 50 && cost <= money2 * 0.25) return { reroll: true, text: `좋은 보상이 없습니다. 리롤(₽${cost.toLocaleString("en-US")})을 고려하세요.` };
     return { reroll: false, text: best < 50 ? "보상이 아쉽지만 리롤 비용이 소지금에 비해 큽니다." : "리롤하지 않아도 됩니다." };
   }
   function makeContext(scene) {
@@ -660,8 +408,563 @@
     };
   }
 
+  // src/history.js
+  var MAX_RUNS = 30;
+  var MAX_WAVES = 400;
+  var BATTLE_WILD = 0;
+  var BATTLE_TRAINER = 1;
+  var REVIVES = ["REVIVE", "MAX_REVIVE", "SACRED_ASH"];
+  var request = (r) => new Promise((resolve, reject) => {
+    r.onsuccess = () => resolve(r.result);
+    r.onerror = () => reject(r.error);
+  });
+  async function openStore() {
+    const open = indexedDB.open("pokerogue-assistant", 1);
+    open.onupgradeneeded = () => open.result.createObjectStore("runs", { keyPath: "id" });
+    const db = await request(open);
+    const runs = (mode) => db.transaction("runs", mode).objectStore("runs");
+    return {
+      all: () => request(runs("readonly").getAll()),
+      put: (run) => request(runs("readwrite").put(run)),
+      remove: (id) => request(runs("readwrite").delete(id))
+    };
+  }
+  function matchRun(runs, key, wave) {
+    const run = runs.filter((r) => r.key === key).sort((a, b) => b.started - a.started)[0];
+    if (!run) return null;
+    const restarted = run.result && wave < run.wave || wave === 1 && run.wave > 5;
+    return restarted ? null : run;
+  }
+  function prune(waves) {
+    const keys = Object.keys(waves).map(Number).sort((a, b) => a - b);
+    let extra = keys.length - MAX_WAVES;
+    for (const quietOnly of [true, false]) {
+      for (const k of keys) {
+        if (extra <= 0) return;
+        if (waves[k] && (!quietOnly || !waves[k].faints.length)) {
+          delete waves[k];
+          extra--;
+        }
+      }
+    }
+  }
+  function describeFaint(scene, pokemon) {
+    const hit = pokemon.turnData?.attacksReceived?.[0];
+    const faint = { name: pokemon.getNameToRender() };
+    const source = hit && scene.getEnemyParty().find((e) => e.id === hit.sourceId);
+    if (source) {
+      faint.foe = source.getNameToRender();
+      const move = source.getMoveset().map((m) => m.getMove()).find((m) => m.id === hit.move);
+      if (move) Object.assign(faint, { move: move.name, type: move.type });
+    }
+    return faint;
+  }
+  function createRecorder(getScene, store, runs = []) {
+    let run = null;
+    let battle = null;
+    let faintsSeen = 0;
+    let shopPhase = null;
+    let overPhase = null;
+    let dirty = false;
+    function begin(scene, wave) {
+      const key = `${scene.seed}:${scene.gameMode.modeId}`;
+      if (run?.key === key && matchRun([run], key, wave)) return;
+      run = matchRun(runs, key, wave);
+      if (run) return;
+      const now = Date.now();
+      run = {
+        id: `${now}-${Math.random().toString(36).slice(2, 8)}`,
+        key,
+        started: now,
+        updated: now,
+        from: wave,
+        wave,
+        mode: scene.gameMode.isEndless ? "endless" : scene.gameMode.isClassic ? "classic" : "other",
+        modeName: scene.gameMode.getName(),
+        result: null,
+        retries: 0,
+        losses: [],
+        waves: {},
+        party: [],
+        money: 0
+      };
+      runs.push(run);
+      while (runs.length > MAX_RUNS) {
+        const oldest = runs.reduce((a, b) => a.updated < b.updated ? a : b);
+        runs.splice(runs.indexOf(oldest), 1);
+        store?.remove(oldest.id).catch(() => {
+        });
+      }
+    }
+    const waveOf = (wave) => {
+      var _a;
+      return (_a = run.waves)[wave] ?? (_a[wave] = { faints: [], foes: [], turns: 0 });
+    };
+    function readFaints(scene, wave) {
+      const history = scene.currentBattle.playerFaintsHistory ?? [];
+      for (; faintsSeen < history.length; faintsSeen++) {
+        waveOf(wave).faints.push(describeFaint(scene, history[faintsSeen].pokemon));
+        dirty = true;
+      }
+    }
+    function watchShop(scene, phase, entry) {
+      if (!phase.isCopy || !entry.shop) {
+        entry.shop = { rerolls: phase.rerollCount || 0, bought: entry.shop?.bought ?? [], options: [], picked: null, unrevived: 0 };
+      }
+      const { shop } = entry;
+      const original = phase.applyModifier;
+      if (typeof original !== "function") return;
+      phase.applyModifier = function(modifier, cost = -1, ...rest) {
+        const money2 = scene.money;
+        let note = null;
+        try {
+          note = cost === -1 ? adviseShop(scene) : null;
+        } catch {
+        }
+        const result = original.call(this, modifier, cost, ...rest);
+        try {
+          if (cost !== -1) {
+            if (scene.money < money2) shop.bought.push({ name: modifier.type.name, cost: money2 - scene.money });
+          } else if (note) {
+            const index = phase.typeOptions.findIndex((o) => o.type === modifier.type);
+            const chosen = note.rewards.find((r) => r.index === index);
+            shop.options = note.rewards.map((r) => ({ name: r.name, score: r.score }));
+            shop.picked = chosen ? { name: chosen.name, score: chosen.score } : { name: modifier.type.name, score: null };
+            shop.unrevived = REVIVES.includes(chosen?.id) ? 0 : note.plan.filter((p) => p.fainted).length;
+          }
+          dirty = true;
+        } catch {
+        }
+        return result;
+      };
+    }
+    function snapshot(scene, wave) {
+      const party = scene.getPlayerParty();
+      const carry = findCarry(party);
+      run.party = party.map((p) => ({
+        name: p.getNameToRender(),
+        level: p.level,
+        carry: p === carry,
+        fused: Boolean(p.fusionSpecies),
+        types: p.getTypes({ includeTeraType: false, bypassSummonData: true }).filter((t) => t >= 0)
+      }));
+      run.wave = Math.max(run.wave, wave);
+      run.money = scene.money;
+      run.unit = scene.getWaveMoneyAmount(1);
+    }
+    function tick() {
+      const scene = getScene();
+      const current = scene?.currentBattle;
+      const phase = scene?.phaseManager.getCurrentPhase();
+      if (!current || !phase || !scene.getPlayerParty().length) return;
+      const wave = current.waveIndex;
+      const { phaseName } = phase;
+      if (current !== battle) {
+        if (!["CommandPhase", "SelectModifierPhase", "MysteryEncounterPhase", "GameOverPhase"].includes(phaseName)) return;
+        begin(scene, wave);
+        battle = current;
+        faintsSeen = 0;
+        const entry2 = waveOf(wave);
+        entry2.faints = [];
+        dirty = true;
+      }
+      const entry = waveOf(wave);
+      readFaints(scene, wave);
+      if (phaseName === "CommandPhase") {
+        if (run.result === "loss") {
+          if (run.losses.at(-1)?.wave === wave) run.retries++;
+          else run.losses.pop();
+          run.result = null;
+          dirty = true;
+        }
+        if (entry.turns !== current.turn) {
+          entry.turns = current.turn;
+          entry.trainer = current.battleType === BATTLE_TRAINER ? current.trainer?.getName(0, true) : void 0;
+          entry.event = current.battleType !== BATTLE_WILD && current.battleType !== BATTLE_TRAINER;
+          snapshot(scene, wave);
+          dirty = true;
+        }
+        for (const foe of scene.getEnemyField()) {
+          const label = foe.getNameToRender();
+          if (!entry.foes.includes(label)) {
+            entry.foes.push(label);
+            dirty = true;
+          }
+        }
+      }
+      if (phaseName === "SelectModifierPhase" && phase !== shopPhase && phase.typeOptions) {
+        shopPhase = phase;
+        watchShop(scene, phase, entry);
+        snapshot(scene, wave);
+        dirty = true;
+      }
+      if (phaseName === "GameOverPhase" && phase !== overPhase) {
+        overPhase = phase;
+        snapshot(scene, wave);
+        run.result = phase.isVictory ? "win" : "loss";
+        if (run.result === "loss") run.losses.push({ wave, foes: [...entry.foes], trainer: entry.trainer, faints: [...entry.faints] });
+        dirty = true;
+        flush();
+      }
+    }
+    function flush() {
+      if (!dirty || !run) return;
+      dirty = false;
+      run.updated = Date.now();
+      prune(run.waves);
+      store?.put(run).catch((error) => {
+        console.warn("[어시스턴트] 기록 저장 실패", error);
+      });
+    }
+    return {
+      runs,
+      tick,
+      flush,
+      get current() {
+        return run;
+      },
+      remove(id) {
+        const index = runs.findIndex((r) => r.id === id);
+        if (index < 0) return;
+        runs.splice(index, 1);
+        if (run?.id === id) {
+          run = null;
+          battle = null;
+          dirty = false;
+        }
+        store?.remove(id).catch(() => {
+        });
+      }
+    };
+  }
+
+  // src/endless.js
+  var FINAL_WAVE = 5850;
+  var DAMAGE_TOKEN = 1.05;
+  var REDUCTION_TOKEN = 0.975;
+  function tokensAt(wave) {
+    return { draws: Math.ceil(wave / 250), stacks: wave % 1e3 === 0 ? 5 : wave % 250 === 0 ? 3 : 1 };
+  }
+  function milestones(wave) {
+    const next = (step) => Math.ceil(wave / step) * step;
+    const token = next(50);
+    return {
+      token: { wave: token, ...tokensAt(token) },
+      minorBoss: next(250),
+      majorBoss: next(1e3)
+    };
+  }
+  function readTokens(scene) {
+    return scene.findModifiers((m) => String(m.type?.id).startsWith("ENEMY_"), false).map((m) => ({ id: m.type.id, name: m.type.name, stacks: m.getStackCount() }));
+  }
+  function tokenMultipliers(tokens) {
+    const stacks = (id) => tokens.find((t) => t.id === id)?.stacks ?? 0;
+    return {
+      enemyDamage: DAMAGE_TOKEN ** stacks("ENEMY_DAMAGE_BOOSTER"),
+      myDamage: REDUCTION_TOKEN ** stacks("ENEMY_DAMAGE_REDUCTION")
+    };
+  }
+  function endlessRole(move) {
+    if (move.hasAttr("CounterDamageAttr")) return "반사";
+    if (move.hasAttr("TargetHalfHpDamageAttr")) return "HP 절반";
+    if (move.hasAttr("MatchHpAttr")) return "HP 맞추기";
+    if (move.hasAttr("FixedDamageAttr")) return "고정 피해";
+    if (move.hasAttr("OneHitKOAttr")) return "일격기 (보스에게는 무효)";
+    return null;
+  }
+
+  // src/types.js
+  var TYPE_NAMES = [
+    "노말",
+    "격투",
+    "비행",
+    "독",
+    "땅",
+    "바위",
+    "벌레",
+    "고스트",
+    "강철",
+    "불꽃",
+    "물",
+    "풀",
+    "전기",
+    "에스퍼",
+    "얼음",
+    "드래곤",
+    "악",
+    "페어리",
+    "스텔라"
+  ];
+  var TYPE_COLORS = [
+    "#8a8a6a",
+    "#b8382e",
+    "#7d6ad0",
+    "#94419a",
+    "#b08f3a",
+    "#9a8430",
+    "#7f8f1c",
+    "#644e88",
+    "#7a7a98",
+    "#d9691f",
+    "#4a78dd",
+    "#55a236",
+    "#c09a10",
+    "#e0406f",
+    "#4f9fa0",
+    "#6231e0",
+    "#5e4a3d",
+    "#c86a88",
+    "#3d8f8a"
+  ];
+  var TYPE_COUNT = 18;
+  var CHART = [
+    /* 노말 */
+    [[], [5, 8], [7]],
+    /* 격투 */
+    [[0, 5, 8, 14, 16], [2, 3, 6, 13, 17], [7]],
+    /* 비행 */
+    [[1, 6, 11], [5, 8, 12], []],
+    /* 독 */
+    [[11, 17], [3, 4, 5, 7], [8]],
+    /* 땅 */
+    [[3, 5, 8, 9, 12], [6, 11], [2]],
+    /* 바위 */
+    [[2, 6, 9, 14], [1, 4, 8], []],
+    /* 벌레 */
+    [[11, 13, 16], [1, 2, 3, 7, 8, 9, 17], []],
+    /* 고스트 */
+    [[7, 13], [16], [0]],
+    /* 강철 */
+    [[5, 14, 17], [8, 9, 10, 12], []],
+    /* 불꽃 */
+    [[6, 8, 11, 14], [5, 9, 10, 15], []],
+    /* 물 */
+    [[4, 5, 9], [10, 11, 15], []],
+    /* 풀 */
+    [[4, 5, 10], [2, 3, 6, 8, 9, 11, 15], []],
+    /* 전기 */
+    [[2, 10], [11, 12, 15], [4]],
+    /* 에스퍼 */
+    [[1, 3], [8, 13], [16]],
+    /* 얼음 */
+    [[2, 4, 11, 15], [8, 9, 10, 14], []],
+    /* 드래곤 */
+    [[15], [8], [17]],
+    /* 악 */
+    [[7, 13], [1, 16, 17], []],
+    /* 페어리 */
+    [[1, 15, 16], [3, 8, 9], []]
+  ];
+  function effectiveness(attack, defenders) {
+    const row = CHART[attack];
+    if (!row) {
+      return 1;
+    }
+    return defenders.reduce((m, d) => {
+      if (row[2].includes(d)) return 0;
+      if (row[0].includes(d)) return m * 2;
+      if (row[1].includes(d)) return m * 0.5;
+      return m;
+    }, 1);
+  }
+  function defenseProfile(types) {
+    const profile = { quad: [], weak: [], resist: [], immune: [] };
+    for (let t = 0; t < TYPE_COUNT; t++) {
+      const m = effectiveness(t, types);
+      if (m === 0) profile.immune.push(t);
+      else if (m >= 4) profile.quad.push(t);
+      else if (m > 1) profile.weak.push(t);
+      else if (m < 1) profile.resist.push(t);
+    }
+    return profile;
+  }
+
+  // src/fusion.js
+  var PARTY_MAX = 6;
+  var MAX_SPLICED = PARTY_MAX - 1;
+  function fuseTypes(base, material) {
+    const [b1, b2] = base;
+    const [m1, m2] = material;
+    let second = b2;
+    if (m2 != null && m2 !== b1) second = m2;
+    else if (m1 !== b1) second = m1;
+    return second == null || second === b1 ? [b1] : [b1, second];
+  }
+  function fuseStats(a, b) {
+    return a.map((v, i) => Math.ceil((v + b[i]) / 2));
+  }
+  function scoreMember(stats, types) {
+    const [hp, atk, def, spa, spd, spe] = stats;
+    const p = defenseProfile(types);
+    return Math.round(
+      hp + def + spd + spe + Math.max(atk, spa) - p.weak.length * 8 - p.quad.length * 30 + p.resist.length * 4 + p.immune.length * 12
+    );
+  }
+  function readMember(p) {
+    const form = p.getSpeciesForm(true);
+    const custom = p.customPokemonData?.types ?? [];
+    const fused = p.isFusion();
+    return {
+      id: p.id,
+      name: p.getNameToRender(),
+      level: p.level,
+      fused,
+      baseTypes: [custom[0] ?? form.type1, custom[1] ?? form.type2],
+      types: p.getTypes({ includeTeraType: false, bypassSummonData: true, ignoreThirdType: true }).filter((t) => t >= 0),
+      baseStats: fused ? fuseStats(form.baseStats, p.getFusionSpeciesForm(true).baseStats) : [...form.baseStats],
+      ability: p.getAbility(true).name,
+      passive: p.getPassiveAbility().name,
+      passiveActive: p.hasPassive(),
+      moves: p.getMoveset(true).map((pm) => pm.getMove())
+    };
+  }
+  function fuse(base, material) {
+    const stats = fuseStats(base.baseStats, material.baseStats);
+    const types = fuseTypes(base.baseTypes, material.baseTypes);
+    return {
+      base,
+      material,
+      stats,
+      types,
+      ability: material.ability,
+      passive: base.passive,
+      passiveActive: base.passiveActive,
+      level: base.level,
+      total: stats.reduce((a, b) => a + b, 0),
+      score: scoreMember(stats, types),
+      profile: defenseProfile(types)
+    };
+  }
+  function rankFusions(members) {
+    const free = members.filter((m) => !m.fused);
+    return free.flatMap((a) => free.filter((b) => b !== a).map((b) => fuse(a, b))).sort((x, y) => y.score - x.score);
+  }
+  function bestPairing(members, count, splicedOnly) {
+    const soloScore = (m) => scoreMember(splicedOnly ? m.baseStats.map((s) => Math.ceil(s / 2)) : m.baseStats, m.types);
+    let best = null;
+    const search = (rest, left, fusions, solos, score) => {
+      if (rest.length < left * 2) return;
+      if (left === 0) {
+        const all = [...solos, ...rest];
+        const total = score + all.reduce((sum, m) => sum + soloScore(m), 0);
+        if (!best || total > best.score) best = { score: total, fusions, solos: all };
+        return;
+      }
+      const [first, ...others] = rest;
+      for (const other of others) {
+        const a = fuse(first, other);
+        const b = fuse(other, first);
+        const pick = a.score >= b.score ? a : b;
+        search(others.filter((m) => m !== other), left - 1, [...fusions, pick], solos, score + pick.score);
+      }
+      search(others, left, fusions, [...solos, first], score);
+    };
+    search(members.filter((m) => !m.fused), count, [], [], 0);
+    return best;
+  }
+  function splicerPlan(members, target) {
+    const fused = members.filter((m) => m.fused).length;
+    const free = members.length - fused;
+    const splicers = Math.max(Math.min(target, MAX_SPLICED) - fused, 0);
+    return {
+      fused,
+      free,
+      splicers,
+      /** 직접 융합으로 채울 수 없어 융합체를 포획해야 하는 수 */
+      catches: target > MAX_SPLICED && fused < target ? 1 : 0,
+      /** 재료로 더 잡아야 하는 미융합 포켓몬 수 */
+      morePokemon: Math.max(splicers * 2 - free, 0),
+      /** 지금 파티 상태에서 보상에 쐐기가 나올 수 있는가 */
+      canAppear: free >= 2
+    };
+  }
+  function analyzeTeam(teamTypes, moveTypes) {
+    const shared = [];
+    const uncovered = [];
+    for (let t = 0; t < TYPE_COUNT; t++) {
+      const weak = teamTypes.filter((types) => effectiveness(t, types) > 1).length;
+      const safe = teamTypes.filter((types) => effectiveness(t, types) < 1).length;
+      if (weak >= 2 && weak > safe) shared.push({ type: t, weak, safe });
+      if (!moveTypes.some((m) => effectiveness(m, [t]) > 1)) uncovered.push(t);
+    }
+    return { shared: shared.sort((a, b) => b.weak - b.safe - (a.weak - a.safe)), uncovered };
+  }
+
+  // src/review.js
+  var MISS_GAP = 25;
+  function top(items) {
+    const count = /* @__PURE__ */ new Map();
+    for (const i of items) count.set(i, (count.get(i) ?? 0) + 1);
+    return [...count].sort((a, b) => b[1] - a[1])[0] ?? [null, 0];
+  }
+  var decade = (wave) => Math.floor((wave - 1) / 10) * 10 + 1;
+  var money = (v) => `₽${v.toLocaleString("en-US")}`;
+  function allFaints(run) {
+    const lost = run.losses.filter((l) => run.result !== "loss" || l !== run.losses.at(-1));
+    return [
+      ...Object.entries(run.waves).flatMap(([w, e]) => e.faints.map((f) => ({ ...f, wave: Number(w) }))),
+      ...lost.flatMap((l) => l.faints.map((f) => ({ ...f, wave: l.wave })))
+    ].sort((a, b) => a.wave - b.wave);
+  }
+  function shopStats(run) {
+    const shops = Object.entries(run.waves).map(([w, e]) => ({ wave: Number(w), ...e.shop })).filter((s) => s.options?.length && s.picked);
+    const rated = shops.filter((s) => s.picked.score !== null);
+    const misses = rated.map((s) => ({ wave: s.wave, picked: s.picked, best: s.options[0], gap: s.options[0].score - s.picked.score })).filter((m) => m.gap >= MISS_GAP).sort((a, b) => b.gap - a.gap);
+    return { total: rated.length, followed: rated.filter((s) => s.picked.score === s.options[0].score).length, misses, unrevived: shops.filter((s) => s.unrevived > 0) };
+  }
+  function review(run, runs = []) {
+    const out = [];
+    const faints = allFaints(run);
+    const recorded = Object.keys(run.waves).length;
+    const typed = faints.filter((f) => f.type in TYPE_NAMES);
+    const [type, hits] = top(typed.map((f) => f.type));
+    if (hits >= 2) {
+      const weak = run.party.filter((p) => effectiveness(type, p.types) > 1).length;
+      out.push(["bad", `${TYPE_NAMES[type]} 타입 기술에 ${hits}번 쓰러졌습니다.${weak ? ` 마지막 파티에서 ${weak}마리가 이 타입에 약합니다.` : ""}`]);
+      out.push(["tip", `${TYPE_NAMES[type]} 타입을 반감하거나 무효로 하는 멤버를 넣어 보세요.`]);
+    }
+    const [victim, times] = top(faints.map((f) => f.name));
+    if (times >= 3) out.push(["bad", `${victim}이(가) ${times}번으로 가장 많이 쓰러졌습니다. 일찍 교체하거나 회복 도구를 몰아주세요.`]);
+    const [start, cluster] = top(faints.map((f) => decade(f.wave)));
+    if (cluster >= 3) {
+      const hard = run.mode === "classic" && CLASSIC_WAVES.find((w) => w.hard && decade(w.wave) === start);
+      out.push(["bad", `${start}~${start + 9}웨이브에서 ${cluster}번 쓰러졌습니다.${hard ? ` ${hard.wave}웨이브 ${hard.name} 구간입니다.` : ""}`]);
+      if (hard) out.push(["tip", `${hard.wave}웨이브 직전 상점에서 회복과 능력치 강화 도구를 챙기세요.`]);
+    }
+    const shop = shopStats(run);
+    for (const m of shop.misses.slice(0, 3)) {
+      out.push(["bad", `${m.wave}웨이브 보상: ${m.picked.name}(${m.picked.score}점) 대신 ${m.best.name}(${m.best.score}점)이 있었습니다.`]);
+    }
+    if (shop.unrevived.length) {
+      const waves = shop.unrevived.map((s) => s.wave);
+      out.push(["bad", `기절한 포켓몬을 살릴 돈이 있었는데 그대로 넘어간 적이 ${waves.length}번 있습니다(${waves.slice(0, 5).join("·")}${waves.length > 5 ? " 등" : ""}웨이브).`]);
+    }
+    if (shop.total >= 5 && shop.followed / shop.total >= 0.7) out.push(["good", `보상 ${shop.total}번 중 ${shop.followed}번 가장 높은 점수의 보상을 골랐습니다.`]);
+    if (run.result === "loss") {
+      if (run.unit && run.money >= run.unit * 6) out.push(["bad", `${money(run.money)}을 남기고 끝났습니다. 고비 전에는 돈을 아끼지 말고 회복과 리롤에 쓰세요.`]);
+      if (run.party.length < 6 && run.wave >= 30) out.push(["tip", `파티가 ${run.party.length}마리였습니다. 빈자리를 채우면 교체할 여유가 생깁니다.`]);
+      const levels = run.party.filter((p) => !p.carry).map((p) => p.level).sort((a, b) => a - b);
+      const carry = run.party.find((p) => p.carry);
+      const mid = levels[Math.floor(levels.length / 2)];
+      if (carry && levels.length >= 2 && carry.level - mid >= 15) {
+        out.push(["tip", `에이스 ${carry.name}(Lv.${carry.level})와 나머지(중간값 Lv.${mid})의 레벨 차이가 큽니다. 학습장치로 뒤를 받칠 멤버를 키워 보세요.`]);
+      }
+    }
+    if (run.result === "win") out.push(["good", `${run.wave}웨이브까지 클리어했습니다.${run.retries ? ` 재도전 ${run.retries}번.` : " 재도전 없이 성공했습니다."}`]);
+    if (recorded >= 10 && faints.length <= recorded / 20) out.push(["good", `기록된 ${recorded}웨이브 동안 ${faints.length}번만 쓰러졌습니다.`]);
+    const past = runs.filter((r) => r !== run && r.mode === run.mode && r.result && r.started < run.started);
+    if (past.length) {
+      const best = Math.max(...past.map((r) => r.wave));
+      if (run.wave > best) out.push(["good", `이 모드의 최고 기록을 ${best}웨이브에서 ${run.wave}웨이브로 늘렸습니다.`]);
+      const [spot, repeat] = top([...past, run].filter((r) => r.result === "loss").map((r) => decade(r.wave)));
+      if (repeat >= 2) out.push(["bad", `${spot}~${spot + 9}웨이브에서 진 런이 ${repeat}번입니다. 이 구간을 미리 대비하세요.`]);
+    }
+    const order = { good: 0, bad: 1, tip: 2 };
+    return out.sort((a, b) => order[a[0]] - order[b[0]]);
+  }
+
   // src/style.css
-  var style_default = ':host { all: initial; }\n* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }\n.fab, .panel {\n  position: fixed; pointer-events: auto; color: #f3f1f7;\n  font: 13px/1.4 system-ui, "Noto Sans KR", sans-serif;\n}\n.fab {\n  width: 44px; height: 44px; border-radius: 50%; border: 2px solid #f3f1f7; background: #7a2f3a;\n  font-weight: 700; font-size: 15px; padding: 0; touch-action: none; opacity: .85; user-select: none;\n}\n.panel {\n  background: rgba(28, 24, 36, .93); border: 1px solid #6c627c; border-radius: 10px;\n  display: flex; flex-direction: column; overflow: hidden;\n}\n.panel[hidden] { display: none; }\nnav { display: flex; flex: none; border-bottom: 1px solid #4a4257; }\nnav button {\n  flex: 1; min-height: 40px; background: none; border: 0; border-bottom: 2px solid transparent;\n  color: #b9b1c6; font: inherit; padding: 0 4px;\n}\nnav button[aria-selected="true"] { color: #fff; border-bottom-color: #e8808c; font-weight: 700; }\nnav .close { flex: 0 0 44px; font-size: 18px; }\nmain { overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 8px 10px 12px; }\nmain * { touch-action: pan-y; }\nh3 { margin: 12px 0 4px; font-size: 13px; color: #d9d2e4; }\nh3:first-child { margin-top: 0; }\np { margin: 4px 0; }\n.muted { color: #b0a8be; font-size: 12px; }\n.warn { color: #ffc46b; }\n.row { padding: 6px 0; border-top: 1px solid #3a3346; }\nmain > .row:first-child { border-top: 0; padding-top: 0; }\n.line { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }\n.line > .end { margin-left: auto; text-align: right; font-variant-numeric: tabular-nums; }\n.t { display: inline-block; border-radius: 4px; padding: 0 5px; font-size: 11px; color: #fff; line-height: 17px; }\n.stepper { display: flex; align-items: center; gap: 10px; margin: 4px 0; }\n.stepper button {\n  width: 40px; height: 36px; border-radius: 8px; border: 1px solid #6c627c; background: #3a3346; color: #fff; font-size: 18px;\n}\n.stepper output { min-width: 48px; text-align: center; font-weight: 700; }\n.pick { background: #2f7d4f; color: #fff; border-radius: 4px; padding: 0 5px; font-size: 11px; font-weight: 700; }\n.src { border: 1px solid; border-radius: 4px; padding: 0 4px; font-size: 11px; }\n.src.game { color: #7fe3a0; }\n.src.community { color: #a9c7ff; }\nsummary { padding: 9px 0; font-weight: 700; }\ndetails { border-bottom: 1px solid #4a4257; }\n.toggle { display: flex; gap: 8px; margin-bottom: 6px; }\n.toggle button { flex: 1; min-height: 38px; border-radius: 8px; border: 1px solid #6c627c; background: none; color: #b9b1c6; font: inherit; }\n.toggle button[aria-pressed="true"] { background: #7a2f3a; color: #fff; font-weight: 700; }\na { color: #a9c7ff; display: inline-block; padding: 5px 0; }\nfooter { flex: none; padding: 3px 10px; border-top: 1px solid #4a4257; color: #b0a8be; font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.wide { font-size: 14px; }\n.wide main { padding: 10px 14px 14px; }\nbutton, summary, a { cursor: pointer; }\n.fab { cursor: grab; }\n@media (hover: hover) {\n  .fab:hover { opacity: 1; }\n  nav button:hover, summary:hover { color: #fff; background: rgba(255, 255, 255, .07); }\n}\n';
+  var style_default = ':host { all: initial; }\n* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }\n.fab, .panel {\n  position: fixed; pointer-events: auto; color: #f3f1f7;\n  font: 13px/1.4 system-ui, "Noto Sans KR", sans-serif;\n}\n.fab {\n  width: 44px; height: 44px; border-radius: 50%; border: 2px solid #f3f1f7; background: #7a2f3a;\n  font-weight: 700; font-size: 15px; padding: 0; touch-action: none; opacity: .85; user-select: none;\n}\n.panel {\n  background: rgba(28, 24, 36, .93); border: 1px solid #6c627c; border-radius: 10px;\n  display: flex; flex-direction: column; overflow: hidden;\n}\n.panel[hidden] { display: none; }\nnav { display: flex; flex: none; border-bottom: 1px solid #4a4257; }\nnav button {\n  flex: 1; min-height: 40px; background: none; border: 0; border-bottom: 2px solid transparent;\n  color: #b9b1c6; font: inherit; padding: 0 4px;\n}\nnav button[aria-selected="true"] { color: #fff; border-bottom-color: #e8808c; font-weight: 700; }\nnav .close { flex: 0 0 44px; font-size: 18px; }\nmain { overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 8px 10px 12px; }\nmain * { touch-action: pan-y; }\nh3 { margin: 12px 0 4px; font-size: 13px; color: #d9d2e4; }\nh3:first-child { margin-top: 0; }\np { margin: 4px 0; }\n.muted { color: #b0a8be; font-size: 12px; }\n.warn { color: #ffc46b; }\n.row { padding: 6px 0; border-top: 1px solid #3a3346; }\nmain > .row:first-child { border-top: 0; padding-top: 0; }\n.line { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }\n.line > .end { margin-left: auto; text-align: right; font-variant-numeric: tabular-nums; }\n.t { display: inline-block; border-radius: 4px; padding: 0 5px; font-size: 11px; color: #fff; line-height: 17px; }\n.stepper { display: flex; align-items: center; gap: 10px; margin: 4px 0; }\n.stepper button {\n  width: 40px; height: 36px; border-radius: 8px; border: 1px solid #6c627c; background: #3a3346; color: #fff; font-size: 18px;\n}\n.stepper output { min-width: 48px; text-align: center; font-weight: 700; }\n.pick { background: #2f7d4f; color: #fff; border-radius: 4px; padding: 0 5px; font-size: 11px; font-weight: 700; }\n.src { border: 1px solid; border-radius: 4px; padding: 0 4px; font-size: 11px; }\n.src.game { color: #7fe3a0; }\n.src.community { color: #a9c7ff; }\nsummary { padding: 9px 0; font-weight: 700; }\ndetails { border-bottom: 1px solid #4a4257; }\n.toggle { display: flex; gap: 8px; margin-bottom: 6px; }\n.toggle button { flex: 1; min-height: 38px; border-radius: 8px; border: 1px solid #6c627c; background: none; color: #b9b1c6; font: inherit; }\n.toggle button[aria-pressed="true"] { background: #7a2f3a; color: #fff; font-weight: 700; }\na { color: #a9c7ff; display: inline-block; padding: 5px 0; }\nfooter { flex: none; padding: 3px 10px; border-top: 1px solid #4a4257; color: #b0a8be; font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.wide { font-size: 14px; }\n.wide main { padding: 10px 14px 14px; }\nbutton, summary, a { cursor: pointer; }\n.fab { cursor: grab; }\n@media (hover: hover) {\n  .fab:hover { opacity: 1; }\n  nav button:hover, summary:hover { color: #fff; background: rgba(255, 255, 255, .07); }\n}\n.run { display: flex; justify-content: space-between; gap: 8px; width: 100%; min-height: 38px; margin: 4px 0; padding: 6px 10px; border-radius: 8px; border: 1px solid #4a4257; background: none; color: #f3f1f7; font: inherit; text-align: left; }\n.run span { color: #b0a8be; }\n.run[aria-pressed="true"] { border-color: #e8808c; }\n';
 
   // src/ui.js
   var STORAGE_KEY = "pokerogue-assistant";
@@ -779,7 +1082,46 @@
     <h3>피해 감소 토큰을 무시하는 기술</h3>
     ${roles.map((x) => `<div class="line"><b>${esc(x.move.name)}</b> ${esc(x.m.name)}<span class="end">${x.role}</span></div>`).join("") || `<p class="warn">파티에 없습니다. 웨이브가 오를수록 일반 공격은 약해지므로 HP 절반(분노의앞니 계열)이나 반사(메탈버스트 계열) 기술을 준비하세요.</p>`}`;
   }
-  var TABS = { shop: "상점", guide: "공략", fusion: "융합", deck: "최종 덱" };
+  var RESULTS = { win: "클리어", loss: "패배" };
+  var KINDS = { good: "잘한 점", bad: "아쉬운 점", tip: "다음에 해볼 것" };
+  var day = (t) => new Date(t).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  function waveRow([wave, e]) {
+    const picked = e.shop?.picked;
+    return `<div class="row"><div class="line"><b>${wave}</b> ${esc(e.trainer ?? (e.event ? "이벤트" : e.foes.join(", ") || "-"))}
+      <span class="end muted">${e.turns ? `${e.turns}턴` : ""}</span></div>
+    ${e.faints.map((f) => `<div class="warn">${esc(f.name)} 쓰러짐${f.foe ? ` · ${esc(f.foe)}${f.move ? `의 ${esc(f.move)}` : ""}` : ""}</div>`).join("")}
+    ${picked ? `<div class="muted">보상 ${esc(picked.name)}${e.shop.rerolls ? ` · 리롤 ${e.shop.rerolls}번` : ""}</div>` : ""}
+    ${e.shop?.bought.length ? `<div class="muted">구매 ${e.shop.bought.map((b) => `${esc(b.name)} ${won(b.cost)}`).join(", ")}</div>` : ""}</div>`;
+  }
+  function historyView(recorder, state) {
+    if (!recorder) return `<p class="muted">기록을 불러오는 중입니다.</p>`;
+    const runs = [...recorder.runs].sort((a, b) => b.updated - a.updated);
+    if (!runs.length) return `<p class="muted">아직 기록이 없습니다. 어시스턴트를 켠 채로 플레이하면 자동으로 기록됩니다.</p>`;
+    const run = runs.find((r) => r.id === state.run) ?? recorder.current ?? runs[0];
+    const status = (r) => r.result ? RESULTS[r.result] : r === recorder.current ? "진행 중" : "중단";
+    const notes = review(run, runs);
+    const shop = shopStats(run);
+    const waves = Object.entries(run.waves).sort((a, b) => b[0] - a[0]);
+    const loss = run.result === "loss" && run.losses.at(-1);
+    return `<h3>${esc(run.modeName)} ${run.wave}웨이브 · ${status(run)}</h3>
+    <p class="muted">${day(run.started)} 시작${run.from > 1 ? ` · ${run.from}웨이브부터 기록` : ""}${run.retries ? ` · 재도전 ${run.retries}번` : ""}</p>
+    ${loss ? `<p>마지막 상대: <b>${esc(loss.trainer ?? (loss.foes.join(", ") || "-"))}</b></p>` : ""}
+    <div class="line">쓰러진 횟수 <span class="end">${allFaints(run).length}번</span></div>
+    <div class="line">가장 높은 점수의 보상 선택 <span class="end">${shop.followed}/${shop.total}번</span></div>
+    ${Object.entries(KINDS).map(([kind, title]) => {
+      const list = notes.filter((n) => n[0] === kind);
+      return list.length ? `<h3>${title}</h3>${list.map((n) => `<div class="row">${esc(n[1])}</div>`).join("")}` : "";
+    }).join("") || `<p class="muted">피드백할 만큼 기록이 쌓이지 않았습니다.</p>`}
+    <h3>마지막 파티</h3>
+    ${run.party.map((p) => `<div class="line"><b>${esc(p.name)}</b> ${badges(p.types)}${p.carry ? ` <span class="pick">에이스</span>` : ""}<span class="end">Lv.${p.level}</span></div>`).join("")}
+    <details data-key="waves"><summary>웨이브별 기록 (${waves.length})</summary>${waves.map(waveRow).join("")}</details>
+    <div class="toggle"><button data-act="copy" data-id="${run.id}">${state.note ?? "기록 복사"}</button>
+      <button data-act="delete" data-id="${run.id}">${state.confirm === run.id ? "한 번 더 누르면 삭제" : "이 기록 삭제"}</button></div>
+    <h3>모든 런 (${runs.length})</h3>
+    ${runs.map((r) => `<button class="run" data-run="${r.id}" aria-pressed="${r === run}">${esc(r.modeName)} ${r.wave}웨이브 · ${status(r)}<span>${day(r.updated)}</span></button>`).join("")}
+    <p class="muted">어시스턴트가 켜져 있는 동안만 기록하며, 이 기기의 브라우저에만 저장합니다(최근 30런). 피드백의 보상 점수는 상점 탭과 같은 참고값입니다.</p>`;
+  }
+  var TABS = { shop: "상점", guide: "공략", fusion: "융합", deck: "최종 덱", history: "기록" };
   function loadState() {
     try {
       return JSON.parse(localStorage.getItem(STORAGE_KEY)) ?? {};
@@ -799,12 +1141,12 @@
     const width = h > w ? w - 8 : Math.min(330, w * 0.45);
     return { dock: null, size: 0, left: w - 4 - width, top: 4, width, belowCanvas: h > w };
   }
-  function mountOverlay(getScene) {
+  function mountOverlay(getScene, getRecorder) {
     const state = { tab: "shop", open: false, target: MAX_SPLICED, x: 8, y: 8, ...loadState() };
     if (!(state.tab in TABS)) state.tab = "shop";
     const save = () => {
       try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...state, guide: void 0 }));
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...state, guide: void 0, run: void 0, confirm: void 0, note: void 0 }));
       } catch {
       }
     };
@@ -856,18 +1198,19 @@
       const place = planLayout(w, h, buttons.length > 0);
       dock(state.open ? place.dock : null, place.size);
       panel.classList.toggle("wide", place.dock !== null);
-      let { left, top, width } = place;
+      let { left, top: top2, width } = place;
       if (place.belowCanvas) {
         const canvas = document.querySelector("#app canvas")?.getBoundingClientRect();
-        if (canvas && canvas.bottom < h * 0.6) top = canvas.bottom + 4;
+        if (canvas && canvas.bottom < h * 0.6) top2 = canvas.bottom + 4;
       }
       let bottom = h - 4;
       for (const r of buttons) {
-        if (r.right > left && r.left < left + width && r.top > top + 100) bottom = Math.min(bottom, r.top - 6);
+        if (r.right > left && r.left < left + width && r.top > top2 + 100) bottom = Math.min(bottom, r.top - 6);
       }
-      Object.assign(panel.style, { left: `${left}px`, width: `${width}px`, top: `${top}px`, maxHeight: `${bottom - top}px` });
+      Object.assign(panel.style, { left: `${left}px`, width: `${width}px`, top: `${top2}px`, maxHeight: `${bottom - top2}px` });
     }
     function view() {
+      if (state.tab === "history") return historyView(getRecorder(), state);
       const scene = getScene();
       if (!scene) return `<p class="muted">게임을 불러오는 중입니다. 계속 이 문구가 보이면 페이지를 새로고침하세요.</p>`;
       if (state.tab === "shop") return shopView(scene);
@@ -930,12 +1273,43 @@
         state.guide = guide;
         sync();
       }
+      const selected = e.target.closest("[data-run]")?.dataset.run;
+      if (selected) {
+        Object.assign(state, { run: selected, confirm: null });
+        main.scrollTop = 0;
+        sync();
+      }
+      const action = e.target.closest("[data-act]")?.dataset;
+      if (action) runAction(action);
       const step = Number(e.target.closest("[data-step]")?.dataset.step);
       if (step) {
         state.target = Math.max(1, Math.min(PARTY_MAX, state.target + step));
         sync();
       }
     });
+    function runAction({ act, id }) {
+      const recorder = getRecorder();
+      if (act === "delete") {
+        if (state.confirm === id) {
+          recorder.remove(id);
+          Object.assign(state, { run: null, confirm: null });
+        } else {
+          state.confirm = id;
+        }
+        sync();
+        return;
+      }
+      const { key, ...run } = recorder.runs.find((r) => r.id === id);
+      const show = (note) => {
+        state.note = note;
+        render();
+        setTimeout(() => {
+          state.note = null;
+          render();
+        }, 2e3);
+      };
+      Promise.resolve(navigator.clipboard?.writeText(JSON.stringify(run)) ?? Promise.reject()).then(() => show("복사했습니다"), () => show("복사하지 못했습니다"));
+    }
     let drag = null;
     fab.addEventListener("pointerdown", (e) => {
       drag = { dx: e.clientX - fab.offsetLeft, dy: e.clientY - fab.offsetTop, x: e.clientX, y: e.clientY, moved: false };
@@ -986,7 +1360,35 @@
     const onGame = (g) => {
       game = g;
     };
-    const start = () => mountOverlay(() => getBattleScene(game));
+    const getScene = () => getBattleScene(game);
+    let recorder = null;
+    const start = () => {
+      mountOverlay(getScene, () => recorder);
+      startRecording();
+    };
+    async function startRecording() {
+      let store = null;
+      let runs = [];
+      try {
+        store = await openStore();
+        runs = await store.all();
+      } catch (error) {
+        console.warn("[어시스턴트] 기록 저장소를 열 수 없음", error);
+      }
+      recorder = createRecorder(getScene, store, runs);
+      let failed = false;
+      setInterval(() => {
+        try {
+          recorder.tick();
+        } catch (error) {
+          if (!failed) console.error("[어시스턴트] 기록 오류", error);
+          failed = true;
+        }
+      }, 250);
+      setInterval(recorder.flush, 3e3);
+      document.addEventListener("visibilitychange", () => document.hidden && recorder.flush());
+      window.addEventListener("pagehide", recorder.flush);
+    }
     if (document.readyState === "loading") {
       captureGame(onGame);
       document.addEventListener("DOMContentLoaded", start, { once: true });

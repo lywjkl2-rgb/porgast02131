@@ -10,7 +10,7 @@ const banner = `// ==UserScript==
 // @name         포켓로그 어시스턴트
 // @namespace    https://github.com/lywjkl2-rgb/porgast02131
 // @version      ${version}
-// @description  예상 데미지, 융합 조합, 유전자쐐기, 엔드리스 정보를 보여주는 읽기 전용 오버레이
+// @description  상점 추천, 공략, 융합 조합, 플레이 기록과 피드백을 보여주는 오버레이
 // @match        https://pokerogue.net/*
 // @run-at       document-start
 // @inject-into  page

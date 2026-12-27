@@ -1,6 +1,7 @@
 import { endlessRole, FINAL_WAVE, milestones, readTokens, tokenMultipliers } from "./endless.js";
 import { analyzeTeam, bestPairing, MAX_SPLICED, PARTY_MAX, rankFusions, readMember, splicerPlan } from "./fusion.js";
 import { CLASSIC, CLASSIC_WAVES, currentStage, ENDLESS, ENDLESS_ROLES, nextDanger, SOURCES } from "./guide.js";
+import { allFaints, review, shopStats } from "./review.js";
 import { adviseShop } from "./shop.js";
 import css from "./style.css";
 import { TYPE_COLORS, TYPE_NAMES } from "./types.js";
@@ -11,6 +12,7 @@ const REFRESH_MS = 700;
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const badge = t => (t in TYPE_NAMES ? `<span class="t" style="background:${TYPE_COLORS[t]}">${TYPE_NAMES[t]}</span>` : "");
 const badges = types => types.map(badge).join(" ");
+
 // ---------- 상점 ----------
 
 const TIERS = ["커먼", "그레이트", "울트라", "로그", "마스터", "럭셔리"];
@@ -153,9 +155,53 @@ function endlessStatus(scene, members) {
       || `<p class="warn">파티에 없습니다. 웨이브가 오를수록 일반 공격은 약해지므로 HP 절반(분노의앞니 계열)이나 반사(메탈버스트 계열) 기술을 준비하세요.</p>`}`;
 }
 
+// ---------- 기록 ----------
+
+const RESULTS = { win: "클리어", loss: "패배" };
+const KINDS = { good: "잘한 점", bad: "아쉬운 점", tip: "다음에 해볼 것" };
+const day = t => new Date(t).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+
+function waveRow([wave, e]) {
+  const picked = e.shop?.picked;
+  return `<div class="row"><div class="line"><b>${wave}</b> ${esc(e.trainer ?? (e.event ? "이벤트" : e.foes.join(", ") || "-"))}
+      <span class="end muted">${e.turns ? `${e.turns}턴` : ""}</span></div>
+    ${e.faints.map(f => `<div class="warn">${esc(f.name)} 쓰러짐${f.foe ? ` · ${esc(f.foe)}${f.move ? `의 ${esc(f.move)}` : ""}` : ""}</div>`).join("")}
+    ${picked ? `<div class="muted">보상 ${esc(picked.name)}${e.shop.rerolls ? ` · 리롤 ${e.shop.rerolls}번` : ""}</div>` : ""}
+    ${e.shop?.bought.length ? `<div class="muted">구매 ${e.shop.bought.map(b => `${esc(b.name)} ${won(b.cost)}`).join(", ")}</div>` : ""}</div>`;
+}
+
+function historyView(recorder, state) {
+  if (!recorder) return `<p class="muted">기록을 불러오는 중입니다.</p>`;
+  const runs = [...recorder.runs].sort((a, b) => b.updated - a.updated);
+  if (!runs.length) return `<p class="muted">아직 기록이 없습니다. 어시스턴트를 켠 채로 플레이하면 자동으로 기록됩니다.</p>`;
+  const run = runs.find(r => r.id === state.run) ?? recorder.current ?? runs[0];
+  const status = r => (r.result ? RESULTS[r.result] : r === recorder.current ? "진행 중" : "중단");
+  const notes = review(run, runs);
+  const shop = shopStats(run);
+  const waves = Object.entries(run.waves).sort((a, b) => b[0] - a[0]);
+  const loss = run.result === "loss" && run.losses.at(-1);
+  return `<h3>${esc(run.modeName)} ${run.wave}웨이브 · ${status(run)}</h3>
+    <p class="muted">${day(run.started)} 시작${run.from > 1 ? ` · ${run.from}웨이브부터 기록` : ""}${run.retries ? ` · 재도전 ${run.retries}번` : ""}</p>
+    ${loss ? `<p>마지막 상대: <b>${esc(loss.trainer ?? (loss.foes.join(", ") || "-"))}</b></p>` : ""}
+    <div class="line">쓰러진 횟수 <span class="end">${allFaints(run).length}번</span></div>
+    <div class="line">가장 높은 점수의 보상 선택 <span class="end">${shop.followed}/${shop.total}번</span></div>
+    ${Object.entries(KINDS).map(([kind, title]) => {
+      const list = notes.filter(n => n[0] === kind);
+      return list.length ? `<h3>${title}</h3>${list.map(n => `<div class="row">${esc(n[1])}</div>`).join("")}` : "";
+    }).join("") || `<p class="muted">피드백할 만큼 기록이 쌓이지 않았습니다.</p>`}
+    <h3>마지막 파티</h3>
+    ${run.party.map(p => `<div class="line"><b>${esc(p.name)}</b> ${badges(p.types)}${p.carry ? ` <span class="pick">에이스</span>` : ""}<span class="end">Lv.${p.level}</span></div>`).join("")}
+    <details data-key="waves"><summary>웨이브별 기록 (${waves.length})</summary>${waves.map(waveRow).join("")}</details>
+    <div class="toggle"><button data-act="copy" data-id="${run.id}">${state.note ?? "기록 복사"}</button>
+      <button data-act="delete" data-id="${run.id}">${state.confirm === run.id ? "한 번 더 누르면 삭제" : "이 기록 삭제"}</button></div>
+    <h3>모든 런 (${runs.length})</h3>
+    ${runs.map(r => `<button class="run" data-run="${r.id}" aria-pressed="${r === run}">${esc(r.modeName)} ${r.wave}웨이브 · ${status(r)}<span>${day(r.updated)}</span></button>`).join("")}
+    <p class="muted">어시스턴트가 켜져 있는 동안만 기록하며, 이 기기의 브라우저에만 저장합니다(최근 30런). 피드백의 보상 점수는 상점 탭과 같은 참고값입니다.</p>`;
+}
+
 // ---------- 셸 ----------
 
-const TABS = { shop: "상점", guide: "공략", fusion: "융합", deck: "최종 덱" };
+const TABS = { shop: "상점", guide: "공략", fusion: "융합", deck: "최종 덱", history: "기록" };
 
 function loadState() {
   try {
@@ -184,12 +230,12 @@ export function planLayout(w, h, touchControls) {
   return { dock: null, size: 0, left: w - 4 - width, top: 4, width, belowCanvas: h > w };
 }
 
-export function mountOverlay(getScene) {
+export function mountOverlay(getScene, getRecorder) {
   const state = { tab: "shop", open: false, target: MAX_SPLICED, x: 8, y: 8, ...loadState() };
   if (!(state.tab in TABS)) state.tab = "shop";
   const save = () => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...state, guide: undefined }));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...state, guide: undefined, run: undefined, confirm: undefined, note: undefined }));
     } catch {
       // 저장소를 못 쓰면 설정만 유지되지 않는다.
     }
@@ -254,6 +300,7 @@ export function mountOverlay(getScene) {
   }
 
   function view() {
+    if (state.tab === "history") return historyView(getRecorder(), state);
     const scene = getScene();
     if (!scene) return `<p class="muted">게임을 불러오는 중입니다. 계속 이 문구가 보이면 페이지를 새로고침하세요.</p>`;
     if (state.tab === "shop") return shopView(scene);
@@ -322,12 +369,45 @@ export function mountOverlay(getScene) {
       state.guide = guide;
       sync();
     }
+    const selected = e.target.closest("[data-run]")?.dataset.run;
+    if (selected) {
+      Object.assign(state, { run: selected, confirm: null });
+      main.scrollTop = 0;
+      sync();
+    }
+    const action = e.target.closest("[data-act]")?.dataset;
+    if (action) runAction(action);
     const step = Number(e.target.closest("[data-step]")?.dataset.step);
     if (step) {
       state.target = Math.max(1, Math.min(PARTY_MAX, state.target + step));
       sync();
     }
   });
+
+  function runAction({ act, id }) {
+    const recorder = getRecorder();
+    if (act === "delete") {
+      if (state.confirm === id) {
+        recorder.remove(id);
+        Object.assign(state, { run: null, confirm: null });
+      } else {
+        state.confirm = id;
+      }
+      sync();
+      return;
+    }
+    const { key, ...run } = recorder.runs.find(r => r.id === id);
+    const show = note => {
+      state.note = note;
+      render();
+      setTimeout(() => {
+        state.note = null;
+        render();
+      }, 2000);
+    };
+    Promise.resolve(navigator.clipboard?.writeText(JSON.stringify(run)) ?? Promise.reject())
+      .then(() => show("복사했습니다"), () => show("복사하지 못했습니다"));
+  }
 
   // 버튼: 짧게 누르면 열기, 끌면 이동
   let drag = null;
