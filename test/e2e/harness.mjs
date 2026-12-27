@@ -9,8 +9,18 @@ const { chromium, devices } = require("playwright");
 const SCRIPT = fileURLToPath(new URL("../../dist/pokerogue-assistant.user.js", import.meta.url));
 const MIME = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png", ".ttf": "font/ttf", ".svg": "image/svg+xml" };
 
+export const DEVICES = {
+  phone: devices["Pixel 7"],
+  landscape: devices["Pixel 7 landscape"],
+  // 키보드를 붙인 안드로이드 태블릿의 크롬 창
+  tablet: { viewport: { width: 1280, height: 660 }, deviceScaleFactor: 1.5, hasTouch: true, userAgent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36" },
+  desktop: { viewport: { width: 1920, height: 970 } },
+  // PC에서 좁게 줄인 창
+  window: { viewport: { width: 720, height: 860 } },
+};
+
 /** 포켓로그 프로덕션 빌드(dist)를 띄우고 유저스크립트를 document-start에 주입한다. */
-export async function launch(dist, { landscape = false, bookmarklet = false } = {}) {
+export async function launch(dist, { device = "phone", bookmarklet = false } = {}) {
   const server = createServer((req, res) => {
     const path = normalize(decodeURIComponent(new URL(req.url, "http://x").pathname));
     const file = join(dist, path === "/" ? "index.html" : path);
@@ -20,7 +30,7 @@ export async function launch(dist, { landscape = false, bookmarklet = false } = 
   });
   await new Promise(r => server.listen(0, "127.0.0.1", r));
   const browser = await chromium.launch();
-  const context = await browser.newContext({ ...devices[landscape ? "Pixel 7 landscape" : "Pixel 7"], locale: "ko-KR", serviceWorkers: "block" });
+  const context = await browser.newContext({ ...DEVICES[device], locale: "ko-KR", serviceWorkers: "block" });
   const page = await context.newPage();
   const errors = [];
   page.on("pageerror", e => errors.push(String(e)));

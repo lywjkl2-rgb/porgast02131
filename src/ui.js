@@ -165,6 +165,25 @@ function loadState() {
   }
 }
 
+/**
+ * 화면 크기에 맞는 패널 위치.
+ * - 넓은 가로 화면(태블릿, PC): 오른쪽에 자리를 만들어 게임과 나란히
+ * - 터치 버튼이 없는 좁은 창: 아래쪽에 자리를 만든다
+ * - 폰: 세로는 게임 화면과 조작 버튼 사이, 가로는 오른쪽 위에 겹친다
+ */
+export function planLayout(w, h, touchControls) {
+  if (w >= 900 && h >= 480 && w > h) {
+    const size = Math.round(Math.min(400, Math.max(300, w * 0.26)));
+    return { dock: "right", size, left: w - size + 4, top: 4, width: size - 8 };
+  }
+  if (!touchControls) {
+    const size = Math.round(h * 0.45);
+    return { dock: "bottom", size, left: 4, top: h - size + 4, width: w - 8 };
+  }
+  const width = h > w ? w - 8 : Math.min(330, w * 0.45);
+  return { dock: null, size: 0, left: w - 4 - width, top: 4, width, belowCanvas: h > w };
+}
+
 export function mountOverlay(getScene) {
   const state = { tab: "shop", open: false, target: MAX_SPLICED, x: 8, y: 8, ...loadState() };
   if (!(state.tab in TABS)) state.tab = "shop";
@@ -181,10 +200,10 @@ export function mountOverlay(getScene) {
   host.style.cssText = "position:fixed;inset:0;z-index:2147483000;pointer-events:none;touch-action:auto";
   const root = host.attachShadow({ mode: "open" });
   root.innerHTML = `<style>${css}</style>
-    <button class="fab" aria-label="어시스턴트 열기">도움</button>
+    <button class="fab" aria-label="어시스턴트 열기" title="어시스턴트 (H)">도움</button>
     <section class="panel" hidden><nav role="tablist">${Object.entries(TABS)
       .map(([id, label]) => `<button role="tab" data-tab="${id}">${label}</button>`).join("")}
-      <button class="close" aria-label="닫기">×</button></nav><main></main><footer></footer></section>`;
+      <button class="close" aria-label="닫기" title="닫기 (H)">×</button></nav><main></main><footer></footer></section>`;
   document.body.append(host);
 
   // 패널 터치가 게임 입력으로 새지 않게 한다.
@@ -199,21 +218,37 @@ export function mountOverlay(getScene) {
   const status = root.querySelector("footer");
   let lastHtml = "";
 
+  // 패널 자리만큼 body에 여백을 두면 게임(Phaser FIT)이 남은 공간에 맞춰 다시 그려진다.
+  let docked = "";
+  function dock(side, size) {
+    const next = side ? `${side}:${size}` : "";
+    if (next === docked) return;
+    docked = next;
+    const { style } = document.body;
+    for (const name of ["padding-right", "padding-bottom"]) style.removeProperty(name);
+    if (side) style.setProperty(`padding-${side}`, `${size}px`, "important");
+    window.dispatchEvent(new Event("resize"));
+  }
+
   function layout() {
     const { innerWidth: w, innerHeight: h } = window;
     fab.style.left = `${Math.max(0, Math.min(state.x, w - 44))}px`;
     fab.style.top = `${Math.max(0, Math.min(state.y, h - 44))}px`;
-    const canvas = document.querySelector("#app canvas")?.getBoundingClientRect();
-    const portrait = h > w;
-    // 세로: 게임 화면 바로 아래 / 가로: 오른쪽 위
-    const top = portrait && canvas && canvas.bottom < h * 0.6 ? canvas.bottom + 4 : 4;
-    const width = portrait ? w - 8 : Math.min(330, w * 0.45);
-    const left = w - 4 - width;
+    const buttons = [...document.querySelectorAll("#touchControls [data-key]")]
+      .map(b => b.getBoundingClientRect()).filter(r => r.width);
+    const place = planLayout(w, h, buttons.length > 0);
+    dock(state.open ? place.dock : null, place.size);
+    panel.classList.toggle("wide", place.dock !== null);
+
+    let { left, top, width } = place;
+    if (place.belowCanvas) {
+      const canvas = document.querySelector("#app canvas")?.getBoundingClientRect();
+      if (canvas && canvas.bottom < h * 0.6) top = canvas.bottom + 4;
+    }
     // 열어 둔 채로 플레이할 수 있도록 조작 버튼 바로 위에서 끝낸다.
     let bottom = h - 4;
-    for (const button of document.querySelectorAll("#touchControls [data-key]")) {
-      const r = button.getBoundingClientRect();
-      if (r.width && r.right > left && r.top > top + 100) bottom = Math.min(bottom, r.top - 6);
+    for (const r of buttons) {
+      if (r.right > left && r.left < left + width && r.top > top + 100) bottom = Math.min(bottom, r.top - 6);
     }
     Object.assign(panel.style, { left: `${left}px`, width: `${width}px`, top: `${top}px`, maxHeight: `${bottom - top}px` });
   }
@@ -320,6 +355,17 @@ export function mountOverlay(getScene) {
     drag = null;
     if (moved) return;
     state.open = true;
+    sync();
+  });
+
+  // 누른 버튼에 포커스가 남으면 게임용 스페이스·엔터가 그 버튼을 다시 누른다.
+  root.addEventListener("click", () => root.activeElement?.blur());
+
+  // H는 게임이 쓰지 않는 키다. 한글 입력 상태에서도 되도록 code로 비교한다.
+  window.addEventListener("keydown", e => {
+    if (e.code !== "KeyH" || e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
+    if (e.target.closest?.("input, textarea")) return;
+    state.open = !state.open;
     sync();
   });
 

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         포켓로그 어시스턴트
 // @namespace    https://github.com/lywjkl2-rgb/porgast02131
-// @version      0.2.0
+// @version      0.3.0
 // @description  예상 데미지, 융합 조합, 유전자쐐기, 엔드리스 정보를 보여주는 읽기 전용 오버레이
 // @match        https://pokerogue.net/*
 // @run-at       document-start
@@ -661,7 +661,7 @@
   }
 
   // src/style.css
-  var style_default = ':host { all: initial; }\n* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }\n.fab, .panel {\n  position: fixed; pointer-events: auto; color: #f3f1f7;\n  font: 13px/1.4 system-ui, "Noto Sans KR", sans-serif;\n}\n.fab {\n  width: 44px; height: 44px; border-radius: 50%; border: 2px solid #f3f1f7; background: #7a2f3a;\n  font-weight: 700; font-size: 15px; padding: 0; touch-action: none; opacity: .85; user-select: none;\n}\n.panel {\n  background: rgba(28, 24, 36, .93); border: 1px solid #6c627c; border-radius: 10px;\n  display: flex; flex-direction: column; overflow: hidden;\n}\n.panel[hidden] { display: none; }\nnav { display: flex; flex: none; border-bottom: 1px solid #4a4257; }\nnav button {\n  flex: 1; min-height: 40px; background: none; border: 0; border-bottom: 2px solid transparent;\n  color: #b9b1c6; font: inherit; padding: 0 4px;\n}\nnav button[aria-selected="true"] { color: #fff; border-bottom-color: #e8808c; font-weight: 700; }\nnav .close { flex: 0 0 44px; font-size: 18px; }\nmain { overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 8px 10px 12px; }\nmain * { touch-action: pan-y; }\nh3 { margin: 12px 0 4px; font-size: 13px; color: #d9d2e4; }\nh3:first-child { margin-top: 0; }\np { margin: 4px 0; }\n.muted { color: #b0a8be; font-size: 12px; }\n.warn { color: #ffc46b; }\n.row { padding: 6px 0; border-top: 1px solid #3a3346; }\nmain > .row:first-child { border-top: 0; padding-top: 0; }\n.line { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }\n.line > .end { margin-left: auto; text-align: right; font-variant-numeric: tabular-nums; }\n.t { display: inline-block; border-radius: 4px; padding: 0 5px; font-size: 11px; color: #fff; line-height: 17px; }\n.stepper { display: flex; align-items: center; gap: 10px; margin: 4px 0; }\n.stepper button {\n  width: 40px; height: 36px; border-radius: 8px; border: 1px solid #6c627c; background: #3a3346; color: #fff; font-size: 18px;\n}\n.stepper output { min-width: 48px; text-align: center; font-weight: 700; }\n.pick { background: #2f7d4f; color: #fff; border-radius: 4px; padding: 0 5px; font-size: 11px; font-weight: 700; }\n.src { border: 1px solid; border-radius: 4px; padding: 0 4px; font-size: 11px; }\n.src.game { color: #7fe3a0; }\n.src.community { color: #a9c7ff; }\nsummary { padding: 9px 0; font-weight: 700; }\ndetails { border-bottom: 1px solid #4a4257; }\n.toggle { display: flex; gap: 8px; margin-bottom: 6px; }\n.toggle button { flex: 1; min-height: 38px; border-radius: 8px; border: 1px solid #6c627c; background: none; color: #b9b1c6; font: inherit; }\n.toggle button[aria-pressed="true"] { background: #7a2f3a; color: #fff; font-weight: 700; }\na { color: #a9c7ff; display: inline-block; padding: 5px 0; }\nfooter { flex: none; padding: 3px 10px; border-top: 1px solid #4a4257; color: #b0a8be; font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n';
+  var style_default = ':host { all: initial; }\n* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }\n.fab, .panel {\n  position: fixed; pointer-events: auto; color: #f3f1f7;\n  font: 13px/1.4 system-ui, "Noto Sans KR", sans-serif;\n}\n.fab {\n  width: 44px; height: 44px; border-radius: 50%; border: 2px solid #f3f1f7; background: #7a2f3a;\n  font-weight: 700; font-size: 15px; padding: 0; touch-action: none; opacity: .85; user-select: none;\n}\n.panel {\n  background: rgba(28, 24, 36, .93); border: 1px solid #6c627c; border-radius: 10px;\n  display: flex; flex-direction: column; overflow: hidden;\n}\n.panel[hidden] { display: none; }\nnav { display: flex; flex: none; border-bottom: 1px solid #4a4257; }\nnav button {\n  flex: 1; min-height: 40px; background: none; border: 0; border-bottom: 2px solid transparent;\n  color: #b9b1c6; font: inherit; padding: 0 4px;\n}\nnav button[aria-selected="true"] { color: #fff; border-bottom-color: #e8808c; font-weight: 700; }\nnav .close { flex: 0 0 44px; font-size: 18px; }\nmain { overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 8px 10px 12px; }\nmain * { touch-action: pan-y; }\nh3 { margin: 12px 0 4px; font-size: 13px; color: #d9d2e4; }\nh3:first-child { margin-top: 0; }\np { margin: 4px 0; }\n.muted { color: #b0a8be; font-size: 12px; }\n.warn { color: #ffc46b; }\n.row { padding: 6px 0; border-top: 1px solid #3a3346; }\nmain > .row:first-child { border-top: 0; padding-top: 0; }\n.line { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }\n.line > .end { margin-left: auto; text-align: right; font-variant-numeric: tabular-nums; }\n.t { display: inline-block; border-radius: 4px; padding: 0 5px; font-size: 11px; color: #fff; line-height: 17px; }\n.stepper { display: flex; align-items: center; gap: 10px; margin: 4px 0; }\n.stepper button {\n  width: 40px; height: 36px; border-radius: 8px; border: 1px solid #6c627c; background: #3a3346; color: #fff; font-size: 18px;\n}\n.stepper output { min-width: 48px; text-align: center; font-weight: 700; }\n.pick { background: #2f7d4f; color: #fff; border-radius: 4px; padding: 0 5px; font-size: 11px; font-weight: 700; }\n.src { border: 1px solid; border-radius: 4px; padding: 0 4px; font-size: 11px; }\n.src.game { color: #7fe3a0; }\n.src.community { color: #a9c7ff; }\nsummary { padding: 9px 0; font-weight: 700; }\ndetails { border-bottom: 1px solid #4a4257; }\n.toggle { display: flex; gap: 8px; margin-bottom: 6px; }\n.toggle button { flex: 1; min-height: 38px; border-radius: 8px; border: 1px solid #6c627c; background: none; color: #b9b1c6; font: inherit; }\n.toggle button[aria-pressed="true"] { background: #7a2f3a; color: #fff; font-weight: 700; }\na { color: #a9c7ff; display: inline-block; padding: 5px 0; }\nfooter { flex: none; padding: 3px 10px; border-top: 1px solid #4a4257; color: #b0a8be; font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.wide { font-size: 14px; }\n.wide main { padding: 10px 14px 14px; }\nbutton, summary, a { cursor: pointer; }\n.fab { cursor: grab; }\n@media (hover: hover) {\n  .fab:hover { opacity: 1; }\n  nav button:hover, summary:hover { color: #fff; background: rgba(255, 255, 255, .07); }\n}\n';
 
   // src/ui.js
   var STORAGE_KEY = "pokerogue-assistant";
@@ -787,6 +787,18 @@
       return {};
     }
   }
+  function planLayout(w, h, touchControls) {
+    if (w >= 900 && h >= 480 && w > h) {
+      const size = Math.round(Math.min(400, Math.max(300, w * 0.26)));
+      return { dock: "right", size, left: w - size + 4, top: 4, width: size - 8 };
+    }
+    if (!touchControls) {
+      const size = Math.round(h * 0.45);
+      return { dock: "bottom", size, left: 4, top: h - size + 4, width: w - 8 };
+    }
+    const width = h > w ? w - 8 : Math.min(330, w * 0.45);
+    return { dock: null, size: 0, left: w - 4 - width, top: 4, width, belowCanvas: h > w };
+  }
   function mountOverlay(getScene) {
     const state = { tab: "shop", open: false, target: MAX_SPLICED, x: 8, y: 8, ...loadState() };
     if (!(state.tab in TABS)) state.tab = "shop";
@@ -801,9 +813,9 @@
     host.style.cssText = "position:fixed;inset:0;z-index:2147483000;pointer-events:none;touch-action:auto";
     const root = host.attachShadow({ mode: "open" });
     root.innerHTML = `<style>${style_default}</style>
-    <button class="fab" aria-label="어시스턴트 열기">도움</button>
+    <button class="fab" aria-label="어시스턴트 열기" title="어시스턴트 (H)">도움</button>
     <section class="panel" hidden><nav role="tablist">${Object.entries(TABS).map(([id, label]) => `<button role="tab" data-tab="${id}">${label}</button>`).join("")}
-      <button class="close" aria-label="닫기">×</button></nav><main></main><footer></footer></section>`;
+      <button class="close" aria-label="닫기" title="닫기 (H)">×</button></nav><main></main><footer></footer></section>`;
     document.body.append(host);
     for (const type of [
       "touchstart",
@@ -826,19 +838,32 @@
     const main = root.querySelector("main");
     const status = root.querySelector("footer");
     let lastHtml = "";
+    let docked = "";
+    function dock(side, size) {
+      const next = side ? `${side}:${size}` : "";
+      if (next === docked) return;
+      docked = next;
+      const { style } = document.body;
+      for (const name2 of ["padding-right", "padding-bottom"]) style.removeProperty(name2);
+      if (side) style.setProperty(`padding-${side}`, `${size}px`, "important");
+      window.dispatchEvent(new Event("resize"));
+    }
     function layout() {
       const { innerWidth: w, innerHeight: h } = window;
       fab.style.left = `${Math.max(0, Math.min(state.x, w - 44))}px`;
       fab.style.top = `${Math.max(0, Math.min(state.y, h - 44))}px`;
-      const canvas = document.querySelector("#app canvas")?.getBoundingClientRect();
-      const portrait = h > w;
-      const top = portrait && canvas && canvas.bottom < h * 0.6 ? canvas.bottom + 4 : 4;
-      const width = portrait ? w - 8 : Math.min(330, w * 0.45);
-      const left = w - 4 - width;
+      const buttons = [...document.querySelectorAll("#touchControls [data-key]")].map((b) => b.getBoundingClientRect()).filter((r) => r.width);
+      const place = planLayout(w, h, buttons.length > 0);
+      dock(state.open ? place.dock : null, place.size);
+      panel.classList.toggle("wide", place.dock !== null);
+      let { left, top, width } = place;
+      if (place.belowCanvas) {
+        const canvas = document.querySelector("#app canvas")?.getBoundingClientRect();
+        if (canvas && canvas.bottom < h * 0.6) top = canvas.bottom + 4;
+      }
       let bottom = h - 4;
-      for (const button of document.querySelectorAll("#touchControls [data-key]")) {
-        const r = button.getBoundingClientRect();
-        if (r.width && r.right > left && r.top > top + 100) bottom = Math.min(bottom, r.top - 6);
+      for (const r of buttons) {
+        if (r.right > left && r.left < left + width && r.top > top + 100) bottom = Math.min(bottom, r.top - 6);
       }
       Object.assign(panel.style, { left: `${left}px`, width: `${width}px`, top: `${top}px`, maxHeight: `${bottom - top}px` });
     }
@@ -936,6 +961,13 @@
       drag = null;
       if (moved) return;
       state.open = true;
+      sync();
+    });
+    root.addEventListener("click", () => root.activeElement?.blur());
+    window.addEventListener("keydown", (e) => {
+      if (e.code !== "KeyH" || e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
+      if (e.target.closest?.("input, textarea")) return;
+      state.open = !state.open;
       sync();
     });
     window.addEventListener("resize", layout);

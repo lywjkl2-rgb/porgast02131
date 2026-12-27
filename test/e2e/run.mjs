@@ -2,17 +2,19 @@
 // 실제 게임 빌드를 모바일 화면으로 띄워 한 웨이브를 이긴 뒤, 보상 화면의 추천과 공략 탭을 확인한다.
 import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
-import { launch } from "./harness.mjs";
+import { DEVICES, launch } from "./harness.mjs";
 
 const dist = process.argv[2];
 assert(dist, "포켓로그 dist 경로가 필요합니다");
-const landscape = process.argv.includes("--landscape");
+const device = process.argv.find(a => a.startsWith("--device="))?.slice(9) ?? "phone";
+assert(device in DEVICES, `--device는 ${Object.keys(DEVICES).join(", ")} 중 하나`);
+const docks = !["phone", "landscape"].includes(device);
 const out = new URL("./out/", import.meta.url).pathname;
 mkdirSync(out, { recursive: true });
 // 게임이 켜진 뒤 북마클릿으로 실행하는 경우
 const bookmarklet = process.argv.includes("--bookmarklet");
-const { page, errors, inject, close } = await launch(dist, { landscape, bookmarklet });
-const shot = name => page.screenshot({ path: `${out}${landscape ? "landscape-" : ""}${name}.png` });
+const { page, errors, inject, close } = await launch(dist, { device, bookmarklet });
+const shot = name => page.screenshot({ path: `${out}${device}-${name}.png` });
 const phase = () => page.evaluate(() => window.__scene?.phaseManager?.getCurrentPhase?.()?.phaseName);
 
 /** 원하는 페이즈가 될 때까지 A 버튼(대사 넘기기)을 누른다. */
@@ -69,9 +71,33 @@ try {
     await page.waitForFunction(call => Function.prototype.call === call, nativeCall, { timeout: 5000 });
     assert.equal(await page.locator("#pokerogue-assistant").count(), 1);
   }
-  await page.getByRole("button", { name: "어시스턴트 열기" }).tap();
+  await page.getByRole("button", { name: "어시스턴트 열기" }).click();
   const panel = page.locator("#pokerogue-assistant main");
   await panel.getByText("보상을 고르는 화면이 되면").waitFor();
+
+  // 넓은 화면에서는 게임과 나란히 놓이고, 닫으면 게임이 원래 크기로 돌아온다. H 키로 여닫는다.
+  const boxes = () => page.evaluate(() => {
+    const box = e => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(Math.round); };
+    return { canvas: box(document.querySelector("#app canvas")), panel: box(document.querySelector("#pokerogue-assistant").shadowRoot.querySelector(".panel")) };
+  });
+  await page.waitForTimeout(800);
+  const opened = await boxes();
+  await page.keyboard.press("h");
+  await page.waitForTimeout(800);
+  assert.equal(await panel.isVisible(), false);
+  const closed = await boxes();
+  await page.keyboard.press("h");
+  await page.waitForTimeout(800);
+  assert.deepEqual(await boxes(), opened);
+  console.log(`${device}: 열림 ${JSON.stringify(opened)} 닫힘 ${JSON.stringify(closed.canvas)}`);
+  if (docks) {
+    const [c, p] = [opened.canvas, opened.panel];
+    assert(c[2] <= p[0] || c[3] <= p[1], "패널이 게임 화면을 가림");
+    assert(c[0] >= 0 && c[1] >= 0 && c[2] - c[0] > 300, "게임 화면이 창을 벗어나거나 너무 작음");
+    const { width, height } = page.viewportSize();
+    const full = Math.min(width, (height * 16) / 9);
+    assert(Math.abs(closed.canvas[2] - closed.canvas[0] - full) <= 2, "닫은 뒤 게임 크기가 복구되지 않음");
+  }
 
   // 패널이 조작 버튼을 가리지 않는다
   const covered = await page.evaluate(() => {
@@ -87,16 +113,16 @@ try {
   const cursor = () => page.evaluate(() => [window.__scene.ui.mode, window.__scene.ui.getCursor?.()]);
   const before = await cursor();
   for (const tab of ["공략", "융합", "최종 덱"]) {
-    await page.getByRole("tab", { name: tab }).tap();
+    await page.getByRole("tab", { name: tab }).click();
     await page.waitForTimeout(150);
     await shot(tab);
     console.log(`--- ${tab}\n${await panel.innerText()}`);
   }
   assert.deepEqual(await cursor(), before);
-  await page.getByRole("tab", { name: "공략" }).tap();
-  await page.getByRole("button", { name: "클래식" }).tap();
+  await page.getByRole("tab", { name: "공략" }).click();
+  await page.getByRole("button", { name: "클래식" }).click();
   await panel.getByText("라이벌 6").waitFor();
-  await page.getByRole("tab", { name: "상점" }).tap();
+  await page.getByRole("tab", { name: "상점" }).click();
 
   // 이긴 뒤 보상 화면: 부상과 기절을 만들어 두고 추천을 확인한다.
   await page.evaluate(() => {

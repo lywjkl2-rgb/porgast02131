@@ -48,3 +48,11 @@ details { border-bottom: 1px solid #4a4257; }
 .toggle button[aria-pressed="true"] { background: #7a2f3a; color: #fff; font-weight: 700; }
 a { color: #a9c7ff; display: inline-block; padding: 5px 0; }
 footer { flex: none; padding: 3px 10px; border-top: 1px solid #4a4257; color: #b0a8be; font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wide { font-size: 14px; }
+.wide main { padding: 10px 14px 14px; }
+button, summary, a { cursor: pointer; }
+.fab { cursor: grab; }
+@media (hover: hover) {
+  .fab:hover { opacity: 1; }
+  nav button:hover, summary:hover { color: #fff; background: rgba(255, 255, 255, .07); }
+}

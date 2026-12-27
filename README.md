@@ -1,6 +1,6 @@
 # 포켓로그 어시스턴트
 
-[포켓로그](https://pokerogue.net) 화면 위에 뜨는 읽기 전용 도우미입니다. 안드로이드 브라우저에서 유저스크립트로 동작합니다.
+[포켓로그](https://pokerogue.net) 화면 위에 뜨는 읽기 전용 도우미입니다. 안드로이드 폰·태블릿과 PC 브라우저에서 동작합니다.
 게임의 값을 읽어 보여주기만 하며, 입력을 대신하거나 세이브를 바꾸지 않습니다.
 
 ## 기능
@@ -30,6 +30,21 @@
 2. Firefox에서 [`pokerogue-assistant.user.js`](https://raw.githubusercontent.com/lywjkl2-rgb/porgast02131/main/dist/pokerogue-assistant.user.js)를 열고 설치합니다.
 3. <https://pokerogue.net>을 새로고침하고 왼쪽 위의 **도움** 버튼을 누릅니다. 버튼은 끌어서 옮길 수 있습니다.
 
+## 설치 (PC)
+
+- **북마크**: 위 Chrome 방법과 같은 코드로 북마크를 만들고, 게임 탭에서 북마크바의 `도우미`를 누릅니다.
+- **자동 실행**: Tampermonkey 또는 Violentmonkey를 설치하고 위의 `pokerogue-assistant.user.js` 링크를 엽니다. Chrome·Edge에서는 확장 프로그램 설정에서 사용자 스크립트를 허용해야 할 수 있습니다.
+
+## 화면 배치
+
+| 화면 | 패널 위치 |
+| --- | --- |
+| 태블릿·PC (가로 900px 이상) | 게임 오른쪽. 여는 동안 게임이 줄어들고 닫으면 돌아옵니다 |
+| PC의 좁은 창 | 게임 아래쪽 |
+| 폰 | 세로는 게임과 조작 버튼 사이, 가로는 오른쪽 위 |
+
+키보드에서는 **H** 키로 여닫습니다.
+
 ## 추천 기준
 
 - 상점 추천은 학습된 AI가 아니라 규칙 기반 점수입니다(`src/shop.js`). 공략의 우선순위를 기본 점수로 두고 모드, 웨이브, 부상, 보유 도구, 에이스(레벨이 가장 높은 포켓몬)의 기술로 가감합니다.
@@ -46,7 +61,7 @@ npm test           # 순수 로직 테스트
 
 # 아래 두 개는 pagefaultgames/pokerogue 체크아웃이 필요합니다.
 test/game/run.sh <pokerogue 경로>            # 추천·공략 데이터를 게임 데이터와 대조
-npm run test:e2e -- <pokerogue dist 경로>    # 모바일 화면에서 실제 빌드로 확인 (--landscape, --bookmarklet 가능)
+npm run test:e2e -- <pokerogue dist 경로>    # 폰·태블릿·PC 화면에서 실제 빌드로 확인 (--device=phone|landscape|tablet|desktop|window, --bookmarklet 가능)
 ```
 
 E2E용 dist는 로그인 없이 시작하도록 `VITE_BYPASS_LOGIN=1 VITE_BYPASS_TUTORIAL=1 pnpm exec vite build`로 만들고, `assets` 서브모듈이 포함되어 있어야 합니다. Playwright가 필요합니다.
