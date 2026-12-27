@@ -23,6 +23,7 @@ nav .close { flex: 0 0 44px; font-size: 18px; }
 main { overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 8px 10px 12px; }
 main * { touch-action: pan-y; }
 h3 { margin: 12px 0 4px; font-size: 13px; color: #d9d2e4; }
+h4 { margin: 10px 0 2px; font-size: 13px; }
 h3:first-child { margin-top: 0; }
 p { margin: 4px 0; }
 .muted { color: #b0a8be; font-size: 12px; }

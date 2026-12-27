@@ -14,8 +14,8 @@ import { speciesDataRegistry } from "#app/global-species-data-registry";
 import Phaser from "phaser";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { readTokens, tokenMultipliers } from "./src/endless.js";
-import { fuse, readMember } from "./src/fusion.js";
-import { CLASSIC_WAVES } from "./src/guide.js";
+import { fuse, fuseTypes, readMember } from "./src/fusion.js";
+import { CLASSIC_WAVES, ENDLESS_BUILDS } from "./src/guide.js";
 import { getNatureStatMultiplier } from "#data/nature";
 import { Stat } from "#enums/stat";
 import { PokemonMove } from "#data/moves/pokemon-move";
@@ -123,6 +123,108 @@ describe("포켓로그 어시스턴트", () => {
     [SpeciesId.GOURGEIST, AbilityId.ILLUMINATE], [SpeciesId.TEDDIURSA, AbilityId.RUN_AWAY],
   ])("공략에 적은 패시브가 게임과 같다 (%i)", (species, ability) => {
     expect(speciesDataRegistry.getSpecies(species).getPassiveAbility(0)).toBe(ability);
+  });
+
+  it("제작법의 기술 습득 경로와 융합 타입이 게임과 같다", async () => {
+    const { speciesEggMoves } = await import("#balance/moves/egg-moves");
+    const { tmPoolTiers } = await import("#balance/tm-pool-tiers");
+    const { allMoves } = await import("#data/data-lists");
+    const { PokemonType } = await import("#enums/pokemon-type");
+    const check = (id, move, how) => {
+      const label = `${id} ${move} ${how}`;
+      const level = Number(how.match(/Lv\.(\d+)/)?.[1]);
+      const egg = Number(how.match(/알기술 (\d)/)?.[1]);
+      const root = speciesDataRegistry.getSpecies(SpeciesId[id]).getRootSpeciesId();
+      if (level) expect(speciesDataRegistry.getLevelMoves(SpeciesId[id]).some(([l, m]) => l === level && m === MoveId[move]), label).toBe(true);
+      if (egg) expect(speciesEggMoves[root][egg - 1], label).toBe(MoveId[move]);
+      if (how.includes("TM")) expect(speciesDataRegistry.getTms(SpeciesId[id]), label).toContain(MoveId[move]);
+      return level || egg || how.includes("TM");
+    };
+    for (const s of ENDLESS_BUILDS.flatMap(b => b.sets)) {
+      for (const [name, move, how] of s.moves) {
+        expect(allMoves[MoveId[move]].name, move).toBeTruthy();
+        if (how.includes("TM")) expect(tmPoolTiers[MoveId[move]], name).toBe(how.includes("그레이트") ? ModifierTier.GREAT : ModifierTier.COMMON);
+        if (!s.species || s.also) continue;
+        for (const part of how.split(" · ")) {
+          const id = /^(콜로솔트|데스니칸)/.test(part) ? s.material ?? s.species : s.species;
+          expect(check(id, move, part), `${name} ${part}`).toBeTruthy();
+        }
+      }
+      if (!s.material) continue;
+      const types = id => { const x = speciesDataRegistry.getSpecies(SpeciesId[id]); return [x.type1, x.type2]; };
+      expect(fuseTypes(types(s.species), types(s.material)).map(t => PokemonType[t])).toEqual(s.types);
+    }
+    check("LINOONE", "EXTREME_SPEED", "알기술 1");
+    check("LINOONE", "SUPER_FANG", "TM");
+    check("RATICATE", "EXTREME_SPEED", "알기술 4");
+    check("RATICATE", "SUPER_FANG", "Lv.34");
+    check("COFAGRIGUS", "CURSE", "Lv.29");
+  });
+
+  it.each(["DODRIO", "FURRET", "RAPIDASH", "RATICATE", "DUDUNSPARCE", "PACHIRISU"])("도주 재료 후보 %s의 특성과 진화 전 특성 칸이 같다", id => {
+    const s = speciesDataRegistry.getSpecies(SpeciesId[id]);
+    const slot = [s.ability1, s.ability2, s.abilityHidden].indexOf(AbilityId.RUN_AWAY);
+    expect(slot).toBeGreaterThanOrEqual(0);
+    const root = speciesDataRegistry.getSpecies(s.getRootSpeciesId());
+    expect([root.ability1, root.ability2, root.abilityHidden][slot]).toBe(AbilityId.RUN_AWAY);
+  });
+
+  it("도주 패시브는 직구리에는 남고 링곰에서는 사라진다", () => {
+    const passive = id => speciesDataRegistry.getSpecies(id).getPassiveAbility(0);
+    expect(passive(SpeciesId.LINOONE)).toBe(AbilityId.RUN_AWAY);
+    expect(passive(SpeciesId.URSARING)).not.toBe(AbilityId.RUN_AWAY);
+  });
+
+  it("합체형: 소금절이·씨뿌리기·저주가 겹쳐 최대 HP의 7/16씩 깎는다", async () => {
+    game.override.moveset([MoveId.SALT_CURE, MoveId.LEECH_SEED, MoveId.CURSE, MoveId.PROTECT]).enemyLevel(100).startingLevel(5);
+    await game.classicMode.startBattle(SpeciesId.TREVENANT, SpeciesId.GARGANACL);
+    const [mon, material] = game.scene.getPlayerParty();
+    mon.fusionSpecies = material.species;
+    mon.fusionFormIndex = 0;
+    mon.calculateStats();
+    mon.hp = mon.getMaxHp();
+    const enemy = game.scene.getEnemyPokemon();
+    const max = enemy.getMaxHp();
+    for (const move of [MoveId.SALT_CURE, MoveId.LEECH_SEED]) {
+      game.move.select(move);
+      await game.setTurnOrder([0, 2]);
+      await game.move.forceHit();
+      await game.toNextTurn();
+    }
+    const before = [enemy.hp, mon.hp];
+    game.move.select(MoveId.CURSE);
+    await game.toNextTurn();
+    const lost = Math.floor(max / 4) + Math.floor(max / 16) + Math.floor(max / 8);
+    expect(before[0] - enemy.hp).toBe(lost);
+    expect(mon.hp).toBeGreaterThan(0);
+    game.doSwitchPokemon(1);
+    await game.phaseInterceptor.to("TurnEndPhase", false);
+    for (const tag of ["SALT_CURED", "SEEDED", "CURSED"]) expect(enemy.getTag(tag), tag).toBeDefined();
+  });
+
+  it("저주: HP가 절반 이하면 쓰러지지만 저주는 걸린다", async () => {
+    game.override.moveset([MoveId.CURSE]);
+    await game.classicMode.startBattle(SpeciesId.TREVENANT, SpeciesId.GARGANACL);
+    game.scene.getPlayerPokemon().hp = 1;
+    const enemy = game.scene.getEnemyPokemon();
+    game.move.select(MoveId.CURSE);
+    game.doSelectPartyPokemon(1);
+    await game.toNextTurn();
+    expect(game.scene.getPlayerParty().some(p => p.isFainted())).toBe(true);
+    expect(enemy.getTag("CURSED")).toBeDefined();
+  });
+
+  it("도주 특성이면 느려도 확정으로 도망친다", async () => {
+    const chance = () => game.scene.phaseManager.create("AttemptRunPhase").calculateEscapeChance(0);
+    game.override.startingLevel(1);
+    await game.classicMode.startBattle(SpeciesId.SHUCKLE);
+    expect(chance()).toBeLessThan(100);
+    game.override.ability(AbilityId.RUN_AWAY);
+    expect(chance()).toBeLessThanOrEqual(100);
+    const { applyAbAttrs } = await import("#abilities/apply-ab-attrs");
+    const holder = { value: 0 };
+    applyAbAttrs("RunSuccessAbAttr", { pokemon: game.scene.getPlayerPokemon(), chance: holder });
+    expect(holder.value).toBeGreaterThanOrEqual(100);
   });
 
   it("적 토큰 배율을 읽는다", async () => {

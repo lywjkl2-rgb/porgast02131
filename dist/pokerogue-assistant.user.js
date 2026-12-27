@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         포켓로그 어시스턴트
 // @namespace    https://github.com/lywjkl2-rgb/porgast02131
-// @version      0.6.0
+// @version      0.7.0
 // @description  상점 추천, 공략, 융합 조합, 플레이 기록과 피드백을 보여주는 오버레이
 // @match        https://pokerogue.net/*
 // @run-at       document-start
@@ -280,6 +280,7 @@
   var G = "game";
   var C = "community";
   var SOURCES = [
+    ["에펨코리아 5850 클리어 후기 (소금절이·저주·도주 융합)", "https://www.fmkorea.com/7162732579"],
     ["DexBattler 클래식", "https://dexbattler.com/pokerogue-classic-guide"],
     ["DexBattler 엔드리스", "https://dexbattler.com/pokerogue-endless-guide"],
     ["PokeRogue Endless Guide", "https://zi-cong-tan.github.io/PokeRogue-Endless-Guide/"],
@@ -362,9 +363,95 @@
   var ENDLESS_ROLES = [
     { role: "에이스", pick: "플라엣테 영원의 꽃 (비용 6, 패시브 매직가드)", detail: "특공↑ 공격↓ 성격. 초중반 전투를 도맡고 후반에는 보스 처리로 넘어갑니다." },
     { role: "웨이터", pick: "펌킨인 (호바귀 비용 2, 특성 픽업 + 패시브 발광)", detail: "스피드↑ 성격, 마음의물방울 10개, 알칼로이드 31개까지. 픽업으로 상대 도구를 줍고, 발광으로 더블 배틀을 늘립니다. 대안: 한카리아스·보르그·비조도." },
-    { role: "도주", pick: "깜지곰 (비용 4, 패시브 도주)", detail: "융합하면 패시브는 본체를 따르므로 깜지곰을 본체로 고르세요." },
-    { role: "보스 처리 ①", pick: "저승갓숭 계열 지속 피해", detail: "저주와 방어로 버티며 지속 피해를 줍니다. 토중몬(껍질몬)과의 융합이 함께 추천됩니다." },
+    { role: "도주", pick: "특성이 도주인 날쌩마·레트라·다꼬리 등을 재료로", detail: "본체를 에이스로 두면 에이스의 패시브를 지키면서 도주 특성을 얻습니다. 아래 ‘도주몬 만들기’를 보세요." },
+    { role: "보스 처리 ①", pick: "소금절이 + 저주 지속 피해", detail: "아래 ‘소금절이몬·저주몬·합체형 만들기’를 보세요. 커뮤니티에서는 저승갓숭과 토중몬(껍질몬) 융합도 추천합니다." },
     { role: "보스 처리 ②", pick: "보스로라 + 콜로솔트", detail: "옹골참으로 HP 1을 남기고 메탈버스트로 되돌립니다. 특성은 재료를 따르므로 재료 쪽이 옹골참이어야 합니다." }
+  ];
+  var ENDLESS_BUILDS = [
+    {
+      id: "salt",
+      title: "소금절이몬 만들기",
+      pick: "콜로솔트 (알기술이 있으면 해무기)",
+      steps: [
+        [G, "콜로솔트: 베베솔트(비용 4)를 스타터로 고르거나 산·동굴에서 잡습니다. Lv.24에 스태솔트로 진화할 때 소금절이를 배우고, Lv.38에 콜로솔트가 됩니다."],
+        [G, "특성은 옹골참을 고릅니다. HP가 가득하면 한 방에 쓰러지지 않아 소금절이를 걸 기회가 생깁니다."],
+        [G, "해무기(비용 2): 소금절이가 네 번째 알기술(레어)이라 알에서 먼저 열어야 합니다. 대신 물붓기를 혼자 배워 피해를 두 배로 만들 수 있습니다."]
+      ],
+      sets: [
+        { name: "콜로솔트", species: "GARGANACL", moves: [["소금절이", "SALT_CURE", "Lv.24"], ["방어", "PROTECT", "TM 커먼"], ["HP회복", "RECOVER", "Lv.30"], ["대타출동", "SUBSTITUTE", "TM 커먼"]] },
+        { name: "해무기", species: "PYUKUMUKU", moves: [["소금절이", "SALT_CURE", "알기술 4"], ["물붓기", "SOAK", "Lv.41"], ["방어", "PROTECT", "TM 커먼"], ["HP회복", "RECOVER", "Lv.37"]] }
+      ],
+      battle: [
+        [G, "소금절이는 턴마다 최대 HP의 1/16, 물·강철 타입에게는 1/8을 깎습니다. 물붓기로 물 타입을 만들면 언제나 1/8입니다."],
+        [G, "소금절이가 맞아야 걸리므로 상대의 방어나 대타출동에 막힙니다. 테라스탈한 상대에게는 물붓기가 실패합니다."]
+      ]
+    },
+    {
+      id: "curse",
+      title: "저주몬 만들기",
+      pick: "대로트 (나목령, 비용 2)",
+      steps: [
+        [G, "나목령을 스타터로 고르거나 묘지에서 잡습니다. 씨뿌리기와 저주를 모두 레벨업으로 배워 알기술이 필요 없습니다."],
+        [G, "사용자가 고스트 타입일 때만 턴마다 1/4을 깎는 저주가 됩니다. 아니면 공격·방어가 오르고 스피드가 내려가는 기술일 뿐입니다."],
+        [G, "융합할 때는 대로트를 본체로 고르세요. 재료로 쓰면 둘째 타입인 풀만 넘어가 고스트가 사라집니다."],
+        [G, "대안은 데스니칸(데스마스, 비용 3)입니다. 저주 Lv.29, 고스트 단일이라 본체와 재료 어느 쪽이든 고스트가 남습니다."]
+      ],
+      sets: [
+        { name: "대로트", species: "TREVENANT", moves: [["저주", "CURSE", "Lv.32 · TM 그레이트"], ["씨뿌리기", "LEECH_SEED", "Lv.8"], ["방어", "PROTECT", "TM 커먼"], ["도깨비불", "WILL_O_WISP", "Lv.18 · TM 커먼"]] }
+      ],
+      battle: [
+        [G, "저주는 쓸 때 내 최대 HP의 절반을 잃습니다. HP가 절반 이하면 쓰러지지만 저주는 걸립니다."],
+        [G, "저주는 방어와 대타출동을 뚫습니다. 이미 저주에 걸린 상대에게는 실패합니다."],
+        [G, "씨뿌리기는 턴마다 1/8을 깎고 그만큼 회복하지만 풀 타입에게는 듣지 않습니다."]
+      ]
+    },
+    {
+      id: "both",
+      title: "합체형 보스 처리 만들기",
+      pick: "대로트(본체) ← 콜로솔트(재료)",
+      steps: [
+        [G, "옹골참 콜로솔트에게 소금절이를, 대로트에게 저주와 씨뿌리기를 가르칩니다."],
+        [G, "유전자쐐기를 쓸 때 대로트를 먼저(본체), 콜로솔트를 나중에(재료) 고릅니다. 결과는 고스트/바위, 특성 옹골참입니다."],
+        [G, "융합하면 재료의 기술을 하나씩 배울지 묻습니다. 소금절이를 받고 도깨비불을 지우세요. 놓쳐도 기억버섯으로 다시 배울 수 있습니다."],
+        [G, "해무기를 쓴다면 해무기(본체) ← 데스니칸(재료)으로 물/고스트를 만듭니다. 저주·소금절이·물붓기·방어를 한 마리가 모두 갖춥니다."],
+        [G, "알기술은 융합 뒤에는 본체 쪽 것만, 그것도 스타터로 데려온 경우에만 기억버섯에 나옵니다. 재료의 알기술은 융합 전에 배워 두세요."]
+      ],
+      sets: [
+        { name: "대로트 ← 콜로솔트", species: "TREVENANT", material: "GARGANACL", types: ["GHOST", "ROCK"], moves: [["소금절이", "SALT_CURE", "콜로솔트 Lv.24"], ["저주", "CURSE", "대로트 Lv.32"], ["씨뿌리기", "LEECH_SEED", "대로트 Lv.8"], ["방어", "PROTECT", "TM 커먼"]] },
+        { name: "해무기 ← 데스니칸", species: "PYUKUMUKU", material: "COFAGRIGUS", types: ["WATER", "GHOST"], moves: [["소금절이", "SALT_CURE", "해무기 알기술 4"], ["저주", "CURSE", "해무기 Lv.25"], ["물붓기", "SOAK", "해무기 Lv.41"], ["방어", "PROTECT", "TM 커먼 · 데스니칸 Lv.1"]] }
+      ],
+      battle: [
+        [C, "순서는 소금절이 먼저, 저주는 그다음입니다. 저주로 HP를 잃으면 버틸 여유가 없어집니다."],
+        [G, "씨뿌리기는 소금절이와 저주 사이에 넣고, 다 걸었으면 방어로 턴을 넘깁니다. 방어는 연달아 쓰면 실패하기 쉽습니다."],
+        [G, "보스 실드 때문에 한 번의 피해는 대부분 실드 한 칸에서 멈춥니다. 큰 피해 하나보다 지속 피해를 여러 개 겹치는 편이 빠릅니다."],
+        [G, "적의 회복 토큰이 10개면 턴마다 20%를 회복합니다. 소금절이 하나(6.25%)로는 못 잡으니 저주까지 겹쳐야 합니다."],
+        [G, "매직가드를 가진 상대에게는 지속 피해가 전혀 들어가지 않습니다."],
+        [G, "한 번 건 소금절이·씨뿌리기·저주는 내가 다른 포켓몬으로 바꿔도 남습니다. 두 마리로 나눠 걸어도 됩니다."]
+      ]
+    },
+    {
+      id: "run",
+      title: "도주몬 만들기",
+      pick: "에이스(본체) ← 특성이 ‘도주’인 포켓몬(재료)",
+      steps: [
+        [G, "특성은 재료를 따르므로, 특성이 도주인 포켓몬을 재료로 쓰면 에이스가 도주를 갖습니다. 재료의 특성 칸이 ‘도주’인지 꼭 확인하세요."],
+        [G, "재료 후보: 두트리오·다꼬리(평야), 날쌩마(목초지·화산), 레트라(대도시·슬럼), 노고고치, 파치리스. 진화해도 도주가 그대로인 종류입니다."],
+        [G, "이브이·블루·포챠나처럼 진화하면 도주를 잃는 종류는 융합 뒤에 진화를 막아야 해서 불편합니다."],
+        [G, "패시브로 가는 방법도 있습니다. 직구리(지그제구리, 비용 2, 사탕 40개)를 본체로 쓰세요. 패시브를 열어 스타터로 데려온 개체만 됩니다."],
+        [G, "깜지곰(비용 4, 사탕 30개)도 패시브가 도주지만 Lv.30에 링곰으로 진화하면 사라집니다. 진화를 취소하고 ‘진화 중지’를 켜 두세요."]
+      ],
+      sets: [
+        { name: "에이스 융합형", note: "에이스 공격기 2개 + 아래 2개", moves: [["방어", "PROTECT", "TM 커먼"], ["대타출동", "SUBSTITUTE", "TM 커먼"]] },
+        { name: "직구리·레트라 (전담)", species: "LINOONE", also: ["RATICATE"], moves: [["분노의앞니", "SUPER_FANG", "TM 커먼 · 레트라 Lv.34"], ["방어", "PROTECT", "TM 커먼"], ["대타출동", "SUBSTITUTE", "TM 커먼"], ["신속", "EXTREME_SPEED", "알기술 (직구리 1 · 레트라 4)"]] }
+      ],
+      battle: [
+        [G, "도주는 기술이 아니라 특성으로 하므로 기술칸은 자유입니다. 전투에 나가 있기만 하면 ‘도망친다’가 확정 성공합니다."],
+        [G, "더블 배틀에서는 둘 중 한 마리만 도주 특성이면 됩니다. 상대의 그림자밟기 같은 특성에도 묶이지 않습니다."],
+        [G, "50웨이브마다 나오는 보스에게서는 도망칠 수 없습니다. 도망치면 보상 상점도 없으니 돈과 도구가 필요한 구간에서는 싸우세요."],
+        [G, "화학변화가스를 가진 상대(또도가스 등)가 나오면 도주 특성이 꺼집니다. 이때는 스피드로 확률 도주를 하거나 쓰러뜨려야 합니다."],
+        [C, "메인 딜러의 화력이 조금 줄더라도 도주 포켓몬과 융합하는 편이 후반에 이득이라는 의견이 많습니다."]
+      ]
+    }
   ];
   var endlessMode = (mode) => Boolean(mode.isEndless);
   function nextDanger(mode, wave) {
@@ -1196,7 +1283,7 @@
   }
 
   // src/style.css
-  var style_default = ':host { all: initial; }\n* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }\n.fab, .panel {\n  position: fixed; pointer-events: auto; color: #f3f1f7;\n  font: 13px/1.4 system-ui, "Noto Sans KR", sans-serif;\n}\n.fab {\n  width: 44px; height: 44px; border-radius: 50%; border: 2px solid #f3f1f7; background: #7a2f3a;\n  font-weight: 700; font-size: 15px; padding: 0; touch-action: none; opacity: .85; user-select: none;\n}\n.panel {\n  background: rgba(28, 24, 36, .93); border: 1px solid #6c627c; border-radius: 10px;\n  display: flex; flex-direction: column; overflow: hidden;\n}\n.panel[hidden] { display: none; }\nnav { display: flex; flex: none; border-bottom: 1px solid #4a4257; }\nnav button {\n  flex: 1; min-height: 40px; background: none; border: 0; border-bottom: 2px solid transparent;\n  color: #b9b1c6; font: inherit; padding: 0 4px;\n}\nnav button[aria-selected="true"] { color: #fff; border-bottom-color: #e8808c; font-weight: 700; }\nnav .close { flex: 0 0 44px; font-size: 18px; }\nmain { overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 8px 10px 12px; }\nmain * { touch-action: pan-y; }\nh3 { margin: 12px 0 4px; font-size: 13px; color: #d9d2e4; }\nh3:first-child { margin-top: 0; }\np { margin: 4px 0; }\n.muted { color: #b0a8be; font-size: 12px; }\n.warn { color: #ffc46b; }\n.row { padding: 6px 0; border-top: 1px solid #3a3346; }\nmain > .row:first-child { border-top: 0; padding-top: 0; }\n.line { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }\n.line > .end { margin-left: auto; text-align: right; font-variant-numeric: tabular-nums; }\n.t { display: inline-block; border-radius: 4px; padding: 0 5px; font-size: 11px; color: #fff; line-height: 17px; }\n.stepper { display: flex; align-items: center; gap: 10px; margin: 4px 0; }\n.stepper button {\n  width: 40px; height: 36px; border-radius: 8px; border: 1px solid #6c627c; background: #3a3346; color: #fff; font-size: 18px;\n}\n.stepper output { min-width: 48px; text-align: center; font-weight: 700; }\n.pick { background: #2f7d4f; color: #fff; border-radius: 4px; padding: 0 5px; font-size: 11px; font-weight: 700; }\n.src { border: 1px solid; border-radius: 4px; padding: 0 4px; font-size: 11px; }\n.src.game { color: #7fe3a0; }\n.src.community { color: #a9c7ff; }\nsummary { padding: 9px 0; font-weight: 700; }\ndetails { border-bottom: 1px solid #4a4257; }\n.toggle { display: flex; gap: 8px; margin-bottom: 6px; }\n.toggle button { flex: 1; min-height: 38px; border-radius: 8px; border: 1px solid #6c627c; background: none; color: #b9b1c6; font: inherit; }\n.toggle button[aria-pressed="true"] { background: #7a2f3a; color: #fff; font-weight: 700; }\na { color: #a9c7ff; display: inline-block; padding: 5px 0; }\nfooter { flex: none; padding: 3px 10px; border-top: 1px solid #4a4257; color: #b0a8be; font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.wide { font-size: 14px; }\n.wide main { padding: 10px 14px 14px; }\nbutton, summary, a { cursor: pointer; }\n.fab { cursor: grab; }\n@media (hover: hover) {\n  .fab:hover { opacity: 1; }\n  nav button:hover, summary:hover { color: #fff; background: rgba(255, 255, 255, .07); }\n}\n.run { display: flex; justify-content: space-between; gap: 8px; width: 100%; min-height: 38px; margin: 4px 0; padding: 6px 10px; border-radius: 8px; border: 1px solid #4a4257; background: none; color: #f3f1f7; font: inherit; text-align: left; }\n.run span { color: #b0a8be; }\n.run[aria-pressed="true"] { border-color: #e8808c; }\n.swap { margin-top: 2px; color: #a9d8b8; }\n';
+  var style_default = ':host { all: initial; }\n* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }\n.fab, .panel {\n  position: fixed; pointer-events: auto; color: #f3f1f7;\n  font: 13px/1.4 system-ui, "Noto Sans KR", sans-serif;\n}\n.fab {\n  width: 44px; height: 44px; border-radius: 50%; border: 2px solid #f3f1f7; background: #7a2f3a;\n  font-weight: 700; font-size: 15px; padding: 0; touch-action: none; opacity: .85; user-select: none;\n}\n.panel {\n  background: rgba(28, 24, 36, .93); border: 1px solid #6c627c; border-radius: 10px;\n  display: flex; flex-direction: column; overflow: hidden;\n}\n.panel[hidden] { display: none; }\nnav { display: flex; flex: none; border-bottom: 1px solid #4a4257; }\nnav button {\n  flex: 1; min-height: 40px; background: none; border: 0; border-bottom: 2px solid transparent;\n  color: #b9b1c6; font: inherit; padding: 0 4px;\n}\nnav button[aria-selected="true"] { color: #fff; border-bottom-color: #e8808c; font-weight: 700; }\nnav .close { flex: 0 0 44px; font-size: 18px; }\nmain { overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 8px 10px 12px; }\nmain * { touch-action: pan-y; }\nh3 { margin: 12px 0 4px; font-size: 13px; color: #d9d2e4; }\nh4 { margin: 10px 0 2px; font-size: 13px; }\nh3:first-child { margin-top: 0; }\np { margin: 4px 0; }\n.muted { color: #b0a8be; font-size: 12px; }\n.warn { color: #ffc46b; }\n.row { padding: 6px 0; border-top: 1px solid #3a3346; }\nmain > .row:first-child { border-top: 0; padding-top: 0; }\n.line { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }\n.line > .end { margin-left: auto; text-align: right; font-variant-numeric: tabular-nums; }\n.t { display: inline-block; border-radius: 4px; padding: 0 5px; font-size: 11px; color: #fff; line-height: 17px; }\n.stepper { display: flex; align-items: center; gap: 10px; margin: 4px 0; }\n.stepper button {\n  width: 40px; height: 36px; border-radius: 8px; border: 1px solid #6c627c; background: #3a3346; color: #fff; font-size: 18px;\n}\n.stepper output { min-width: 48px; text-align: center; font-weight: 700; }\n.pick { background: #2f7d4f; color: #fff; border-radius: 4px; padding: 0 5px; font-size: 11px; font-weight: 700; }\n.src { border: 1px solid; border-radius: 4px; padding: 0 4px; font-size: 11px; }\n.src.game { color: #7fe3a0; }\n.src.community { color: #a9c7ff; }\nsummary { padding: 9px 0; font-weight: 700; }\ndetails { border-bottom: 1px solid #4a4257; }\n.toggle { display: flex; gap: 8px; margin-bottom: 6px; }\n.toggle button { flex: 1; min-height: 38px; border-radius: 8px; border: 1px solid #6c627c; background: none; color: #b9b1c6; font: inherit; }\n.toggle button[aria-pressed="true"] { background: #7a2f3a; color: #fff; font-weight: 700; }\na { color: #a9c7ff; display: inline-block; padding: 5px 0; }\nfooter { flex: none; padding: 3px 10px; border-top: 1px solid #4a4257; color: #b0a8be; font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.wide { font-size: 14px; }\n.wide main { padding: 10px 14px 14px; }\nbutton, summary, a { cursor: pointer; }\n.fab { cursor: grab; }\n@media (hover: hover) {\n  .fab:hover { opacity: 1; }\n  nav button:hover, summary:hover { color: #fff; background: rgba(255, 255, 255, .07); }\n}\n.run { display: flex; justify-content: space-between; gap: 8px; width: 100%; min-height: 38px; margin: 4px 0; padding: 6px 10px; border-radius: 8px; border: 1px solid #4a4257; background: none; color: #f3f1f7; font: inherit; text-align: left; }\n.run span { color: #b0a8be; }\n.run[aria-pressed="true"] { border-color: #e8808c; }\n.swap { margin-top: 2px; color: #a9d8b8; }\n';
 
   // src/ui.js
   var STORAGE_KEY = "pokerogue-assistant";
@@ -1248,6 +1335,13 @@
     ${next.map((w) => `<div class="line"><span class="${w.hard ? "warn" : "muted"}">${w.wave}</span> ${esc(w.name)}
       <span class="end muted">${w.reward ? `보상 ${w.reward}` : ""}</span></div>`).join("")}`;
   }
+  var buildCard = (b) => `<details data-key="build-${b.id}"><summary>${esc(b.title)}</summary>
+    <p><b>${esc(b.pick)}</b></p>
+    <h4>만드는 법</h4>${tipList(b.steps)}
+    <h4>최종 기술 배치와 얻는 법</h4>
+    ${b.sets.map((s) => `<div class="row"><b>${esc(s.name)}</b>${s.note ? ` <span class="muted">${esc(s.note)}</span>` : ""}
+      ${s.moves.map(([name2, , how]) => `<div class="line">${esc(name2)}<span class="end muted">${esc(how)}</span></div>`).join("")}</div>`).join("")}
+    <h4>전투에서</h4>${tipList(b.battle)}</details>`;
   function guideView(scene, members, state) {
     const mode = scene.gameMode;
     const playing = members.length > 0;
@@ -1261,6 +1355,8 @@
     ${shown === "classic" ? classicView(wave) : `${stagesView(ENDLESS, wave)}
       <h3>최종 덱 역할</h3>
       ${ENDLESS_ROLES.map((r) => `<div class="row"><div class="line"><b>${r.role}</b> ${esc(r.pick)}</div><div class="muted">${esc(r.detail)}</div></div>`).join("")}
+      <h3>보스 처리·도주 포켓몬 만들기</h3>
+      ${ENDLESS_BUILDS.map(buildCard).join("")}
       ${wave ? endlessStatus(scene, members) : ""}`}
     <h3>출처</h3>
     <p class="muted">‘게임 확인’은 게임 소스 v1.12 기준, ‘커뮤니티’는 아래 공략의 의견입니다. 공략별 승률 통계는 공개된 것이 없습니다.</p>

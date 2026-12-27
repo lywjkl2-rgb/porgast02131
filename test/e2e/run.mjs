@@ -121,6 +121,12 @@ try {
   }
   assert.deepEqual(await cursor(), before);
   await page.getByRole("tab", { name: "공략" }).click();
+  await page.getByRole("button", { name: "엔드리스" }).click();
+  for (const title of ["소금절이몬", "저주몬", "합체형 보스 처리", "도주몬"]) {
+    await panel.getByText(`${title} 만들기`, { exact: true }).click();
+    await panel.locator("details[open]", { hasText: `${title} 만들기` }).getByText("최종 기술 배치와 얻는 법").scrollIntoViewIfNeeded();
+    await shot(`build-${title}`);
+  }
   await page.getByRole("button", { name: "클래식" }).click();
   await panel.getByText("라이벌 6").waitFor();
   await page.getByRole("tab", { name: "상점" }).click();

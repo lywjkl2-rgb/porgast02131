@@ -1,6 +1,6 @@
 import { endlessRole, FINAL_WAVE, milestones, readTokens, tokenMultipliers } from "./endless.js";
 import { analyzeTeam, bestPairing, MAX_SPLICED, PARTY_MAX, rankFusions, readMember, splicerPlan } from "./fusion.js";
-import { CLASSIC, CLASSIC_WAVES, currentStage, ENDLESS, ENDLESS_ROLES, nextDanger, SOURCES } from "./guide.js";
+import { CLASSIC, CLASSIC_WAVES, currentStage, ENDLESS, ENDLESS_BUILDS, ENDLESS_ROLES, nextDanger, SOURCES } from "./guide.js";
 import { allFaints, review, shopStats } from "./review.js";
 import { adviseLearn, adviseShop } from "./shop.js";
 import css from "./style.css";
@@ -74,6 +74,14 @@ function classicView(wave) {
       <span class="end muted">${w.reward ? `보상 ${w.reward}` : ""}</span></div>`).join("")}`;
 }
 
+const buildCard = b => `<details data-key="build-${b.id}"><summary>${esc(b.title)}</summary>
+    <p><b>${esc(b.pick)}</b></p>
+    <h4>만드는 법</h4>${tipList(b.steps)}
+    <h4>최종 기술 배치와 얻는 법</h4>
+    ${b.sets.map(s => `<div class="row"><b>${esc(s.name)}</b>${s.note ? ` <span class="muted">${esc(s.note)}</span>` : ""}
+      ${s.moves.map(([name, , how]) => `<div class="line">${esc(name)}<span class="end muted">${esc(how)}</span></div>`).join("")}</div>`).join("")}
+    <h4>전투에서</h4>${tipList(b.battle)}</details>`;
+
 function guideView(scene, members, state) {
   const mode = scene.gameMode;
   const playing = members.length > 0;
@@ -87,6 +95,8 @@ function guideView(scene, members, state) {
     ${shown === "classic" ? classicView(wave) : `${stagesView(ENDLESS, wave)}
       <h3>최종 덱 역할</h3>
       ${ENDLESS_ROLES.map(r => `<div class="row"><div class="line"><b>${r.role}</b> ${esc(r.pick)}</div><div class="muted">${esc(r.detail)}</div></div>`).join("")}
+      <h3>보스 처리·도주 포켓몬 만들기</h3>
+      ${ENDLESS_BUILDS.map(buildCard).join("")}
       ${wave ? endlessStatus(scene, members) : ""}`}
     <h3>출처</h3>
     <p class="muted">‘게임 확인’은 게임 소스 v1.12 기준, ‘커뮤니티’는 아래 공략의 의견입니다. 공략별 승률 통계는 공개된 것이 없습니다.</p>
