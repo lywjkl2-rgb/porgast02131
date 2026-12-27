@@ -164,6 +164,26 @@ try {
   await advanceTo("CommandPhase");
   assert.equal(await page.evaluate(() => window.__scene.currentBattle.waveIndex), 2);
 
+  // 새 기술을 배우는 화면: 몸통박치기·지진·분노의앞니·기관총인 한카리아스가 드래곤크루를 배운다.
+  await page.evaluate(() => {
+    const scene = window.__scene;
+    scene.phaseManager.unshiftNew("LearnMovePhase", 0, 337);
+    scene.phaseManager.unshiftNew("CommandPhase", 0);
+    scene.phaseManager.getCurrentPhase().end();
+  });
+  await panel.getByText("한카리아스의 새 기술").waitFor({ timeout: 10000 });
+  await shot("learn");
+  const learn = await panel.innerText();
+  console.log(`--- 기술\n${learn}`);
+  assert.match(learn, /배우는 편이 좋습니다/);
+  assert.match(learn, /잊을 기술: 몸통박치기/);
+  await page.evaluate(() => {
+    const scene = window.__scene;
+    const phase = scene.phaseManager.getCurrentPhase();
+    scene.ui.setMode(0).then(() => phase.end());
+  });
+  await advanceTo("CommandPhase");
+
   // 2웨이브에서 모두 쓰러뜨려 런을 끝내고 기록을 확인한다.
   await page.evaluate(() => {
     const scene = window.__scene;

@@ -1,6 +1,6 @@
 /** 기록을 돌아보는 피드백. 지나간 일만 다루고, 근거가 되는 횟수를 함께 적는다. */
 import { CLASSIC_WAVES } from "./guide.js";
-import { effectiveness, TYPE_NAMES } from "./types.js";
+import { defenseProfile, effectiveness, TYPE_NAMES } from "./types.js";
 
 const MISS_GAP = 25;
 
@@ -28,7 +28,49 @@ export function shopStats(run) {
   const misses = rated
     .map(s => ({ wave: s.wave, picked: s.picked, best: s.options[0], gap: s.options[0].score - s.picked.score }))
     .filter(m => m.gap >= MISS_GAP).sort((a, b) => b.gap - a.gap);
-  return { total: rated.length, followed: rated.filter(s => s.picked.score === s.options[0].score).length, misses, unrevived: shops.filter(s => s.unrevived > 0) };
+  const weakOffers = shops.filter(s => s.options[0].score < 50);
+  return { weakOffers: weakOffers.length, rerolls: Object.values(run.waves).reduce((n, e) => n + (e.shop?.rerolls ?? 0), 0), total: rated.length, followed: rated.filter(s => s.picked.score === s.options[0].score).length, misses, unrevived: shops.filter(s => s.unrevived > 0) };
+}
+
+const names = list => list.map(p => p.name).join("·");
+const typeNames = types => types.map(t => TYPE_NAMES[t]).join("/");
+
+/** 진 전투 하나를 따로 본다. */
+function reviewLoss(run, loss, out) {
+  const { faints } = loss;
+  const carry = run.party.find(p => p.carry);
+
+  // 4배 약점: 가장 분명한 원인이므로 먼저 적는다.
+  for (const f of faints) {
+    const member = run.party.find(p => p.name === f.name);
+    if (!member || !(f.type in TYPE_NAMES) || effectiveness(f.type, member.types) < 4) continue;
+    out.push(["bad", `${f.name}(${typeNames(member.types)})은 ${TYPE_NAMES[f.type]} 타입에 4배 약점인데 ${f.foe ? `${f.foe}의 ` : ""}${f.move}에 쓰러졌습니다.`]);
+  }
+
+  // 패배 직전의 융합
+  const spliced = Object.entries(run.waves).map(([w, e]) => ({ wave: Number(w), ...e.shop }))
+    .filter(s => s.wave < loss.wave && loss.wave - s.wave <= 5 && (s.fusion || s.picked?.id === "DNA_SPLICERS" || s.picked?.name === "유전자쐐기")).at(-1);
+  if (spliced) {
+    const { fusion } = spliced;
+    const added = fusion ? defenseProfile(fusion.after).quad.filter(t => !defenseProfile(fusion.before).quad.includes(t)) : [];
+    out.push(["bad", `${spliced.wave}웨이브에서 융합하고 ${loss.wave - spliced.wave}웨이브 뒤에 졌습니다. 융합하면 파티가 한 마리 줄어듭니다.${
+      added.length ? ` ${fusion.base}에게 ${typeNames(added)} 4배 약점도 새로 생겼습니다.` : ""}`]);
+    out.push(["tip", "융합 전에 융합 탭에서 결과 타입과 4배 약점을 확인하고, 큰 전투 직전은 피하세요. 줄어든 자리는 바로 포획으로 채우는 것이 좋습니다."]);
+  }
+
+  // 에이스가 먼저 쓰러지고 무너진 경우
+  if (carry && faints.length >= 3 && faints[0].name === carry.name) {
+    out.push(["bad", `에이스 ${carry.name}이(가) 가장 먼저 쓰러진 뒤 나머지 ${faints.length - 1}마리도 버티지 못했습니다.`]);
+    out.push(["tip", "에이스가 불리한 상대가 나오면 교체하고, 에이스의 약점을 받아낼 두 번째 주력을 키워 보세요."]);
+  }
+
+  const [foe, kills] = top(faints.map(f => f.foe).filter(Boolean));
+  if (kills >= 2) out.push(["bad", `${foe} 한 마리에게 ${kills}마리가 쓰러졌습니다.`]);
+
+  // 남은 상대에게 통하는 공격이 있었는지
+  const attacks = run.party.flatMap(p => p.moves ?? []).filter(m => m.attack);
+  const stuck = attacks.length ? (loss.left ?? []).filter(e => !attacks.some(m => effectiveness(m.type, e.types) > 1)) : [];
+  if (stuck.length) out.push(["bad", `${names(stuck)}의 약점을 찌를 공격 기술이 파티에 없었습니다.`]);
 }
 
 /** [종류, 문장] 목록. 종류: good(잘한 점) / bad(아쉬운 점) / tip(다음에 해볼 것) */
@@ -37,13 +79,19 @@ export function review(run, runs = []) {
   const faints = allFaints(run);
   const recorded = Object.keys(run.waves).length;
 
+  const loss = run.result === "loss" ? run.losses.at(-1) : null;
+  if (loss) reviewLoss(run, loss, out);
+
   // 쓰러진 원인
   const typed = faints.filter(f => f.type in TYPE_NAMES);
   const [type, hits] = top(typed.map(f => f.type));
   if (hits >= 2) {
     const weak = run.party.filter(p => effectiveness(type, p.types) > 1).length;
     out.push(["bad", `${TYPE_NAMES[type]} 타입 기술에 ${hits}번 쓰러졌습니다.${weak ? ` 마지막 파티에서 ${weak}마리가 이 타입에 약합니다.` : ""}`]);
-    out.push(["tip", `${TYPE_NAMES[type]} 타입을 반감하거나 무효로 하는 멤버를 넣어 보세요.`]);
+    const safe = run.party.filter(p => effectiveness(type, p.types) < 1);
+    out.push(["tip", safe.length
+      ? `${TYPE_NAMES[type]} 타입 공격에는 반감·무효인 ${names(safe)}(으)로 교체해 받아 보세요.`
+      : `${TYPE_NAMES[type]} 타입을 반감하거나 무효로 하는 멤버를 넣어 보세요.`]);
   }
   const [victim, times] = top(faints.map(f => f.name));
   if (times >= 3) out.push(["bad", `${victim}이(가) ${times}번으로 가장 많이 쓰러졌습니다. 일찍 교체하거나 회복 도구를 몰아주세요.`]);
@@ -51,7 +99,9 @@ export function review(run, runs = []) {
   // 몰려 있는 구간
   const [start, cluster] = top(faints.map(f => decade(f.wave)));
   if (cluster >= 3) {
-    const hard = run.mode === "classic" && CLASSIC_WAVES.find(w => w.hard && decade(w.wave) === start);
+    const waves = new Set(faints.filter(f => decade(f.wave) === start).map(f => f.wave));
+    // 한 전투에서만 쓰러졌다면 그 전투가 무엇이었는지로 말한다.
+    const hard = run.mode === "classic" && CLASSIC_WAVES.find(w => (waves.size === 1 ? waves.has(w.wave) : w.hard && decade(w.wave) === start));
     out.push(["bad", `${start}~${start + 9}웨이브에서 ${cluster}번 쓰러졌습니다.${hard ? ` ${hard.wave}웨이브 ${hard.name} 구간입니다.` : ""}`]);
     if (hard) out.push(["tip", `${hard.wave}웨이브 직전 상점에서 회복과 능력치 강화 도구를 챙기세요.`]);
   }
@@ -60,6 +110,9 @@ export function review(run, runs = []) {
   const shop = shopStats(run);
   for (const m of shop.misses.slice(0, 3)) {
     out.push(["bad", `${m.wave}웨이브 보상: ${m.picked.name}(${m.picked.score}점) 대신 ${m.best.name}(${m.best.score}점)이 있었습니다.`]);
+  }
+  if (shop.weakOffers >= 10 && shop.rerolls <= shop.weakOffers / 10 && run.unit && run.money >= run.unit * 6) {
+    out.push(["bad", `50점 이상의 보상이 없던 상점이 ${shop.weakOffers}번이었는데 리롤은 ${shop.rerolls}번뿐이었습니다. 돈이 넉넉할 때는 리롤로 좋은 도구를 노리세요.`]);
   }
   if (shop.unrevived.length) {
     const waves = shop.unrevived.map(s => s.wave);

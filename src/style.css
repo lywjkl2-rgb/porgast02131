@@ -59,3 +59,4 @@ button, summary, a { cursor: pointer; }
 .run { display: flex; justify-content: space-between; gap: 8px; width: 100%; min-height: 38px; margin: 4px 0; padding: 6px 10px; border-radius: 8px; border: 1px solid #4a4257; background: none; color: #f3f1f7; font: inherit; text-align: left; }
 .run span { color: #b0a8be; }
 .run[aria-pressed="true"] { border-color: #e8808c; }
+.swap { margin-top: 2px; color: #a9d8b8; }

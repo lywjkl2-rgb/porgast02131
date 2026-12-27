@@ -3,9 +3,10 @@ import test from "node:test";
 import { CLASSIC, CLASSIC_WAVES, currentStage, ENDLESS, nextDanger } from "../src/guide.js";
 import { createRecorder, matchRun, prune } from "../src/history.js";
 import { review, shopStats } from "../src/review.js";
-import { combine, planPurchases, rate, rerollAdvice } from "../src/shop.js";
+import { combine, planPurchases, rate, rateSplicer, rerollAdvice } from "../src/shop.js";
+import { planMove } from "../src/moves.js";
 import { milestones, tokensAt } from "../src/endless.js";
-import { analyzeTeam, bestPairing, fuseTypes, rankFusions, splicerPlan } from "../src/fusion.js";
+import { analyzeTeam, bestPairing, fuse, fuseTypes, rankFusions, splicerPlan } from "../src/fusion.js";
 
 const mon = (id, stats, baseTypes, fused = false) => ({
   id, name: `m${id}`, baseStats: stats, baseTypes, types: baseTypes.filter(t => t != null), fused, level: 5, ability: "a", passive: "p",
@@ -213,7 +214,7 @@ test("기록기: 패배, 재도전, 접속을 끊었다 이어 하기", () => {
   go("GameOverPhase");
   const run = recorder.current;
   assert.equal(run.result, "loss");
-  assert.deepEqual(run.waves[2].faints, [{ name: "에이스", foe: "구구", move: "몸통박치기", type: 0 }]);
+  assert.deepEqual(run.waves[2].faints, [{ name: "에이스", level: 50, foe: "구구", foeLevel: 50, move: "몸통박치기", type: 0 }]);
 
   // 재도전하면 같은 런으로 이어지고, 진 기록은 losses에 남는다
   scene.currentBattle = battle(2);
@@ -231,4 +232,78 @@ test("기록기: 패배, 재도전, 접속을 끊었다 이어 하기", () => {
   assert.deepEqual(Object.keys(recorder.current.waves), ["1", "2", "3"]);
   recorder.remove(run.id);
   assert.equal(saved.size, 0);
+});
+
+test("융합 직후 4배 약점으로 진 런: 원인을 짚는다", () => {
+  const faints = [
+    { name: "에이스", foe: "트리토돈", move: "분함의발구르기", type: 4 },
+    { name: "나", foe: "트리토돈", move: "열탕", type: 10 },
+    { name: "다", foe: "글라이온", move: "지진", type: 4 },
+  ];
+  const attack = type => [{ name: "기술", type, attack: true }];
+  const offers = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [90 + i, {
+    faints: [], foes: [], shop: { rerolls: 0, bought: [], options: [{ name: "열매", score: 44 }], picked: { name: "열매", score: 44 }, unrevived: 0 },
+  }]));
+  const run = makeRun({
+    wave: 112, money: 37873, unit: 1920,
+    party: [{ name: "에이스", level: 99, carry: true, types: [12, 8], moves: attack(12) }, { name: "나", level: 97, types: [0], moves: attack(0) },
+      { name: "다", level: 97, types: [12, 16], moves: [] }, { name: "풀", level: 97, types: [11], moves: [] }],
+    waves: { ...offers,
+      111: { faints: [], foes: [], shop: { rerolls: 0, bought: [], options: [{ id: "DNA_SPLICERS", name: "유전자쐐기", score: 76 }], picked: { id: "DNA_SPLICERS", name: "유전자쐐기", score: 76 }, fusion: { base: "에이스", material: "재료", before: [12, 15], after: [12, 8] }, unrevived: 0 } },
+      112: { faints, foes: ["트리토돈"] } },
+    losses: [{ wave: 112, foes: ["트리토돈"], faints, left: [{ name: "트리토돈", level: 95, types: [10, 4] }] }],
+  });
+  const text = texts(review(run));
+  assert.match(text, /에이스\(전기\/강철\)은 땅 타입에 4배 약점/);
+  assert.match(text, /111웨이브에서 융합하고 1웨이브 뒤.*땅 4배 약점도 새로/);
+  assert.match(text, /에이스 에이스.*가장 먼저/);
+  assert.match(text, /트리토돈 한 마리에게 2마리/);
+  assert.match(text, /트리토돈의 약점을 찌를 공격 기술이 파티에 없었습니다/);
+  assert.match(text, /반감·무효인 풀/);
+  assert.match(text, /112웨이브 악의 조직 조무래기/);
+  assert.match(text, /12번이었는데 리롤은 0번/);
+});
+
+test("유전자쐐기: 4배 약점과 눈앞의 고비를 반영한다", () => {
+  // 전기/드래곤 ← 벌레/강철 = 전기/강철 (땅 4배)
+  const risky = fuse(mon(1, flat(80), [12, 15]), mon(2, flat(140), [6, 8]));
+  const safe = fuse(mon(1, flat(80), [12, null]), mon(2, flat(140), [0, 2]));
+  const at = (fusion, wave, danger = { wave: 112 }) => rateSplicer({ fusion, wave, danger, endless: false });
+  assert.match(at(risky, 111).reason, /땅 4배 약점.*112웨이브 직전/);
+  assert(at(risky, 111).score < at(risky, 97).score && at(risky, 97).score < at(safe, 97).score);
+  assert.equal(at(safe, 97).score, 76);
+  assert(at(fuse(mon(1, flat(140), [12, null]), mon(2, flat(20), [0, 2])), 97).score < 40);
+  assert.equal(rateSplicer({ fusion: risky, wave: 111, danger: null, endless: true }).score, 92);
+});
+
+test("열매는 이미 가진 만큼 점수가 내려간다", () => {
+  const berry = held => rate({ id: "BERRY", selectFilter: () => null }, context([fighter("에이스")], { berriesOf: () => held })).score;
+  assert.equal(berry(0), 44);
+  assert(berry(4) < 36); // 이상한사탕보다 낮다
+});
+
+test("새 기술: 겹치거나 약한 기술을 잊고, 변화 기술은 남긴다", () => {
+  const m = (id, type, power, category = 1, attrs = []) => ({ id, name: id, type, power, category, accuracy: 100, hasAttr: a => attrs.includes(a) });
+  const user = moves => ({ ...fighter("에이스"), getMoveset: () => moves.map(x => ({ getMove: () => x })) });
+  const bolt = m("10만볼트", 12, 90);
+  const shock = m("전기쇼크", 12, 40);
+  const beam = m("냉동빔", 14, 90);
+  const plot = m("나쁜음모", 16, -1, 2);
+  const ace = user([bolt, shock, beam, plot]);
+  const ground = planMove(ace, m("대지의힘", 4, 90));
+  assert.equal(ground.forget, shock);
+  assert(ground.learn && ground.gain > 0.09);
+  // 같은 타입의 약한 기술은 배울 이유가 없다
+  assert.equal(planMove(ace, m("차지빔", 12, 50)).learn, false);
+  // 안 쓰는 쪽 공격과 반동으로 쉬는 기술은 낮게 본다
+  assert(planMove(ace, m("지진", 4, 90, 0)).gain < ground.gain);
+  assert(planMove(ace, m("파괴", 4, 90, 1, ["RechargeAttr"])).gain < ground.gain);
+  const wish = planMove(ace, m("전자파", 12, -1, 2));
+  assert(wish.status && !wish.learn && wish.forget === shock);
+  assert.equal(planMove(ace, bolt), null);
+  assert.equal(planMove(user([bolt]), beam).forget, null);
+  // 상점의 기술머신에도 같은 결과가 붙는다
+  const tm = move => rate({ id: "TM_GREAT", moveId: 1, selectFilter: () => null }, context([ace], { move: () => move }));
+  assert.equal(tm(m("대지의힘", 4, 90)).swap.forget, shock);
+  assert(tm(m("대지의힘", 4, 90)).score > tm(m("차지빔", 12, 50)).score);
 });

@@ -4,10 +4,12 @@
  * 게임 상태를 짧은 간격으로 읽어 런 단위로 모은다. 게임 세이브와 용량을 다투지 않도록
  * localStorage가 아니라 별도의 IndexedDB에 저장하며, 외부로 보내지 않는다.
  */
+import { fuse, readMember } from "./fusion.js";
 import { adviseShop, findCarry } from "./shop.js";
 
 const MAX_RUNS = 30;
 const MAX_WAVES = 400;
+const CATEGORY_STATUS = 2;
 const BATTLE_WILD = 0;
 const BATTLE_TRAINER = 1;
 const REVIVES = ["REVIVE", "MAX_REVIVE", "SACRED_ASH"];
@@ -56,12 +58,15 @@ export function prune(waves) {
   }
 }
 
+const typesOf = p => p.getTypes({ includeTeraType: false, bypassSummonData: true }).filter(t => t >= 0);
+
 function describeFaint(scene, pokemon) {
   const hit = pokemon.turnData?.attacksReceived?.[0];
-  const faint = { name: pokemon.getNameToRender() };
+  const faint = { name: pokemon.getNameToRender(), level: pokemon.level };
   const source = hit && scene.getEnemyParty().find(e => e.id === hit.sourceId);
   if (source) {
     faint.foe = source.getNameToRender();
+    faint.foeLevel = source.level;
     const move = source.getMoveset().map(m => m.getMove()).find(m => m.id === hit.move);
     if (move) Object.assign(faint, { move: move.name, type: move.type });
   }
@@ -105,6 +110,22 @@ export function createRecorder(getScene, store, runs = []) {
     }
   }
 
+  /** 보상 화면의 후보와 소지금. 아무것도 고르지 않고 넘어가도 남는다. */
+  function noteShop(shop, scene, advice) {
+    shop.money = scene.money;
+    shop.advised = Boolean(advice.reroll?.reroll);
+    shop.options = advice.rewards.map(r => ({ id: r.id, name: r.name, score: r.score }));
+  }
+
+  /** 융합 전후의 타입. 적용되면 재료가 사라지므로 적용 전에 읽는다. */
+  function describeFusion(scene, modifier) {
+    const members = scene.getPlayerParty().map(readMember);
+    const base = members.find(m => m.id === modifier.pokemonId);
+    const material = members.find(m => m.id === modifier.fusePokemonId);
+    if (!base || !material) return null;
+    return { base: base.name, material: material.name, before: base.types, after: fuse(base, material).types };
+  }
+
   /**
    * 고른 보상은 게임 상태에 남지 않으므로(회복약 등) 이 화면의 적용 함수가 불릴 때 함께 적는다.
    * 원래 함수는 인자와 반환값 그대로 실행하고, 기록 중 오류는 게임으로 새지 않게 한다.
@@ -120,8 +141,10 @@ export function createRecorder(getScene, store, runs = []) {
     phase.applyModifier = function (modifier, cost = -1, ...rest) {
       const money = scene.money;
       let note = null;
+      let fusion = null;
       try {
         note = cost === -1 ? adviseShop(scene) : null;
+        if (modifier.fusePokemonId) fusion = describeFusion(scene, modifier);
       } catch {
         // 기록만 건너뛴다.
       }
@@ -132,8 +155,9 @@ export function createRecorder(getScene, store, runs = []) {
         } else if (note) {
           const index = phase.typeOptions.findIndex(o => o.type === modifier.type);
           const chosen = note.rewards.find(r => r.index === index);
-          shop.options = note.rewards.map(r => ({ name: r.name, score: r.score }));
-          shop.picked = chosen ? { name: chosen.name, score: chosen.score } : { name: modifier.type.name, score: null };
+          noteShop(shop, scene, note);
+          if (fusion) shop.fusion = fusion;
+          shop.picked = chosen ? { id: chosen.id, name: chosen.name, score: chosen.score } : { name: modifier.type.name, score: null };
           shop.unrevived = REVIVES.includes(chosen?.id) ? 0 : note.plan.filter(p => p.fainted).length;
         }
         dirty = true;
@@ -149,7 +173,8 @@ export function createRecorder(getScene, store, runs = []) {
     const carry = findCarry(party);
     run.party = party.map(p => ({
       name: p.getNameToRender(), level: p.level, carry: p === carry, fused: Boolean(p.fusionSpecies),
-      types: p.getTypes({ includeTeraType: false, bypassSummonData: true }).filter(t => t >= 0),
+      moves: p.getMoveset(true).map(m => m.getMove()).map(m => ({ name: m.name, type: m.type, attack: m.category !== CATEGORY_STATUS })),
+      types: typesOf(p),
     }));
     run.wave = Math.max(run.wave, wave);
     run.money = scene.money;
@@ -172,6 +197,9 @@ export function createRecorder(getScene, store, runs = []) {
       faintsSeen = 0;
       const entry = waveOf(wave);
       entry.faints = [];
+      // 전투 없이 끝나는 이벤트도 있으므로 웨이브가 시작될 때 적는다.
+      entry.trainer = current.battleType === BATTLE_TRAINER ? current.trainer?.getName(0, true) : undefined;
+      entry.event = current.battleType !== BATTLE_WILD && current.battleType !== BATTLE_TRAINER;
       dirty = true;
     }
     const entry = waveOf(wave);
@@ -187,8 +215,6 @@ export function createRecorder(getScene, store, runs = []) {
       }
       if (entry.turns !== current.turn) {
         entry.turns = current.turn;
-        entry.trainer = current.battleType === BATTLE_TRAINER ? current.trainer?.getName(0, true) : undefined;
-        entry.event = current.battleType !== BATTLE_WILD && current.battleType !== BATTLE_TRAINER;
         snapshot(scene, wave);
         dirty = true;
       }
@@ -205,6 +231,8 @@ export function createRecorder(getScene, store, runs = []) {
     if (phaseName === "SelectModifierPhase" && phase !== shopPhase && phase.typeOptions) {
       shopPhase = phase;
       watchShop(scene, phase, entry);
+      const advice = adviseShop(scene);
+      if (advice) noteShop(entry.shop, scene, advice);
       snapshot(scene, wave);
       dirty = true;
     }
@@ -213,7 +241,12 @@ export function createRecorder(getScene, store, runs = []) {
       overPhase = phase;
       snapshot(scene, wave);
       run.result = phase.isVictory ? "win" : "loss";
-      if (run.result === "loss") run.losses.push({ wave, foes: [...entry.foes], trainer: entry.trainer, faints: [...entry.faints] });
+      if (run.result === "loss") run.losses.push({
+        wave, foes: [...entry.foes], trainer: entry.trainer, faints: [...entry.faints],
+        // 이미 나온 상대만 적는다. 재도전할 때 남은 상대를 미리 알려 주지 않기 위해서다.
+        left: scene.getEnemyParty().filter(e => e.hp > 0 && entry.foes.includes(e.getNameToRender()))
+          .map(e => ({ name: e.getNameToRender(), level: e.level, types: typesOf(e) })),
+      });
       dirty = true;
       flush();
     }

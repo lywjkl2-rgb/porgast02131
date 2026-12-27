@@ -5,7 +5,10 @@
  * 가감은 현재 모드·웨이브·파티 상태(부상, 보유 도구, 쓸 수 있는 포켓몬)를 반영한다.
  * 게임 값을 읽기만 한다.
  */
+import { rankFusions, readMember, scoreMember } from "./fusion.js";
 import { endlessMode, nextDanger } from "./guide.js";
+import { planMove } from "./moves.js";
+import { TYPE_NAMES } from "./types.js";
 
 const UI_MODIFIER_SELECT = 6;
 const STAT = { HP: 0, ATK: 1, DEF: 2, SPATK: 3, SPDEF: 4, SPD: 5 };
@@ -96,6 +99,43 @@ function hasForm(p, key) {
   return [p.species, p.fusionSpecies].some(s => s?.forms?.some(f => f.formKey?.includes(key)));
 }
 
+/**
+ * 유전자쐐기. 융합하면 파티가 한 마리 줄고 타입이 바뀌므로, 클래식에서는
+ * 가장 좋은 조합의 4배 약점과 바로 앞의 고비까지 따진다. 엔드리스는 융합이 전제라 깎지 않는다.
+ */
+export function rateSplicer({ endless, wave, danger, fusion }) {
+  if (endless || !fusion) return { score: endless ? 92 : 76, reason: "융합 가능 (조합은 융합 탭 참고)" };
+  const label = `${fusion.base.name} ← ${fusion.material.name}`;
+  if (fusion.score <= scoreMember(fusion.base.baseStats, fusion.base.types)) {
+    return { score: 34, reason: `가장 나은 ${label} 조합도 융합 전보다 좋아지지 않음` };
+  }
+  let score = 76;
+  const notes = [];
+  const { quad } = fusion.profile;
+  if (quad.length) {
+    score -= 22;
+    notes.push(`${quad.map(t => TYPE_NAMES[t]).join("·")} 4배 약점이 생김`);
+  }
+  if (danger && danger.wave - wave <= 5) {
+    score -= 20;
+    notes.push(`${danger.wave}웨이브 직전에 파티가 1마리 줄어듦`);
+  }
+  return { score, reason: notes.length ? `${label}: ${notes.join(", ")}` : `${label} 추천 (파티는 1마리 줄어듦)` };
+}
+
+/** 기술을 배우는 도구. 가장 이득이 큰 포켓몬과, 그 포켓몬이 잊을 기술을 함께 알려 준다. */
+function rateMoves(plans, carry, result, named = false) {
+  const weight = ([p, plan]) => plan.gain * (p === carry ? 1.5 : 1);
+  const [best] = plans.filter(([, plan]) => plan).sort((a, b) => b[1].learn - a[1].learn || weight(b) - weight(a));
+  if (!best) return result(10, "배울 만한 기술이 없음", null);
+  const [who, swap] = best;
+  const label = named ? `${swap.move.name}: ` : "";
+  if (swap.status) return { ...result(34, `${label}변화 기술`, who), swap };
+  if (!swap.learn || swap.gain < 0.04) return result(20, "지금 기술보다 나은 점이 적음", null);
+  const [floor, cap, rise] = who === carry ? [46, 76, 250] : [34, 54, 150];
+  return { ...result(Math.min(cap, floor + swap.gain * rise), `${label}공격 범위와 위력 ${Math.round(swap.gain * 100)}% 상승`, who), swap };
+}
+
 /** 도구 하나를 평가한다. { score: 0~100, reason, target } */
 export function rate(type, ctx) {
   const { party, carry, endless, wave, danger, stackOf } = ctx;
@@ -161,7 +201,10 @@ export function rate(type, ctx) {
     const who = party.find(p => hasForm(p, key));
     return who ? result(who === carry ? 84 : 66, "전용 도구가 나오기 시작함", who) : result(8, "해당하는 포켓몬이 파티에 없음");
   }
-  if (id === "DNA_SPLICERS") return result(endless ? 92 : 76, "융합 가능 (조합은 융합 탭 참고)", null);
+  if (id === "DNA_SPLICERS") {
+    const { score, reason } = rateSplicer(ctx);
+    return result(score, reason, null);
+  }
   if (id === "ATTACK_TYPE_BOOSTER") {
     const users = usable.filter(p => attacks(p).some(m => m.type === type.moveType));
     if (!users.length) return result(12, "해당 타입 공격 기술이 없음", null);
@@ -186,14 +229,15 @@ export function rate(type, ctx) {
   if (id?.startsWith("TM_")) {
     const move = ctx.move(type.moveId);
     if (!move) return result(38, "배울 수 있음");
-    const stab = p => p.getTypes().includes(move.type);
-    const better = p => {
-      const known = attacks(p).filter(m => m.type === move.type).map(m => m.power);
-      return move.power > Math.max(0, ...known);
-    };
-    if (move.category === CATEGORY_STATUS) return result(34, "변화 기술");
-    const who = [carry, ...usable].find(p => usable.includes(p) && stab(p) && better(p) && move.power >= 70);
-    return who ? result(who === carry ? 72 : 52, "자속 공격 기술 강화", who) : result(28, "지금 기술보다 나은 점이 적음", null);
+    return rateMoves(usable.map(p => [p, planMove(p, move)]), carry, result);
+  }
+  if (id === "MEMORY_MUSHROOM" && ctx.learnable) {
+    return rateMoves(usable.flatMap(p => ctx.learnable(p).map(m => [p, planMove(p, m)])), carry, result, true);
+  }
+
+  if (id === "BERRY") {
+    const held = ctx.berriesOf?.(target) ?? 0;
+    return result(BASE.BERRY[endless ? 1 : 0] - held * 5, held ? `위급할 때 자동 발동 (이미 열매 ${held}개 보유)` : BASE.BERRY[2]);
   }
 
   const base = BASE[id];
@@ -255,6 +299,7 @@ export function combine(rewards, purchases, wallet) {
 export function rerollAdvice(best, cost, money) {
   if (!(cost >= 0)) return null;
   if (cost > money) return { reroll: false, text: "리롤할 돈이 부족합니다." };
+  if (best < 50 && cost <= money * 0.1) return { reroll: true, text: `좋은 보상이 없고 돈은 넉넉합니다. 리롤(₽${cost.toLocaleString("en-US")})하세요.` };
   if (best < 50 && cost <= money * 0.25) return { reroll: true, text: `좋은 보상이 없습니다. 리롤(₽${cost.toLocaleString("en-US")})을 고려하세요.` };
   return { reroll: false, text: best < 50 ? "보상이 아쉽지만 리롤 비용이 소지금에 비해 큽니다." : "리롤하지 않아도 됩니다." };
 }
@@ -262,22 +307,25 @@ export function rerollAdvice(best, cost, money) {
 export function makeContext(scene) {
   const party = scene.getPlayerParty();
   const wave = scene.currentBattle.waveIndex;
+  // 기술 정보는 전역으로 노출되지 않아, 보유 기술 객체의 생성자를 통해 얻는다.
+  const move = id => {
+    const known = party.flatMap(p => p.getMoveset(true))[0];
+    return known ? new known.constructor(id).getMove() : null;
+  };
   return {
     party,
     wave,
+    move,
+    learnable: p => p.getLearnableLevelMoves().map(([, id]) => move(id)).filter(Boolean),
     carry: findCarry(party),
     endless: endlessMode(scene.gameMode),
     danger: nextDanger(scene.gameMode, wave),
     wallet: scene.money,
     money: multiplier => scene.getWaveMoneyAmount(multiplier),
+    berriesOf: p => scene.modifiers.filter(m => m.type?.id === "BERRY" && m.pokemonId === p?.id).reduce((n, m) => n + m.getStackCount(), 0),
     stackOf: id => {
       const m = scene.modifiers.find(x => x.type?.id === id);
       return m && { full: m.getStackCount() >= m.getMaxStackCount() };
-    },
-    // 기술 정보는 전역으로 노출되지 않아, 보유 기술 객체의 생성자를 통해 얻는다.
-    move: id => {
-      const known = party.flatMap(p => p.getMoveset(true))[0];
-      return known ? new known.constructor(id).getMove() : null;
     },
   };
 }
@@ -287,6 +335,8 @@ export function adviseShop(scene) {
   const phase = scene.phaseManager.getCurrentPhase();
   if (phase?.phaseName !== "SelectModifierPhase" || !phase.typeOptions || !scene.getPlayerParty().length) return null;
   const ctx = makeContext(scene);
+  const { party } = ctx;
+  if (phase.typeOptions.some(o => itemId(o.type) === "DNA_SPLICERS")) [ctx.fusion] = rankFusions(party.map(readMember));
   const handler = scene.ui.handlers[UI_MODIFIER_SELECT];
   const markup = scene.modifiers.find(m => m.type?.id === "MYSTERY_ENCOUNTER_BLACK_SLUDGE")?.shopMultiplier ?? 1;
   const shop = (handler?.shopOptionsRows ?? []).flat().map(o => o.modifierTypeOption)
@@ -300,4 +350,14 @@ export function adviseShop(scene) {
     carry: name(ctx.carry),
     reroll: rerollAdvice(rewards[0]?.score ?? 0, handler?.rerollCost ?? -1, ctx.wallet),
   };
+}
+
+/** 새 기술을 배우는 화면이면 무엇을 잊을지, 아니면 null */
+export function adviseLearn(scene) {
+  const phase = scene.phaseManager.getCurrentPhase();
+  if (phase?.phaseName !== "LearnMovePhase" || !scene.getPlayerParty().length) return null;
+  const pokemon = phase.getPokemon();
+  const move = makeContext(scene).move(phase.moveId);
+  const plan = pokemon && move && planMove(pokemon, move);
+  return plan ? { ...plan, name: name(pokemon) } : null;
 }

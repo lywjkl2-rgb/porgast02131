@@ -2,9 +2,9 @@ import { endlessRole, FINAL_WAVE, milestones, readTokens, tokenMultipliers } fro
 import { analyzeTeam, bestPairing, MAX_SPLICED, PARTY_MAX, rankFusions, readMember, splicerPlan } from "./fusion.js";
 import { CLASSIC, CLASSIC_WAVES, currentStage, ENDLESS, ENDLESS_ROLES, nextDanger, SOURCES } from "./guide.js";
 import { allFaints, review, shopStats } from "./review.js";
-import { adviseShop } from "./shop.js";
+import { adviseLearn, adviseShop } from "./shop.js";
 import css from "./style.css";
-import { TYPE_COLORS, TYPE_NAMES } from "./types.js";
+import { defenseProfile, TYPE_COLORS, TYPE_NAMES } from "./types.js";
 
 const STORAGE_KEY = "pokerogue-assistant";
 const REFRESH_MS = 700;
@@ -18,14 +18,35 @@ const badges = types => types.map(badge).join(" ");
 const TIERS = ["커먼", "그레이트", "울트라", "로그", "마스터", "럭셔리"];
 const won = v => `₽${v.toLocaleString("en-US")}`;
 
+const moveLabel = m => `<b>${esc(m.name)}</b> ${badge(m.type)}${m.category === 2 ? " 변화" : m.power > 1 ? ` 위력 ${m.power}` : ""}`;
+
+/** 상점에서 기술을 권할 때 붙는 한 줄 */
+function swapLine(swap) {
+  if (!swap) return "";
+  if (!swap.forget) return `<div class="swap">빈 기술 칸에 배웁니다</div>`;
+  return `<div class="swap">${swap.status ? "배운다면 잊을 기술" : "잊을 기술"}: ${moveLabel(swap.forget)}</div>`;
+}
+
+function learnView(data) {
+  const verdict = data.status
+    ? "변화 기술은 점수로 비교하기 어렵습니다. 효과가 필요할 때만 배우세요."
+    : data.learn ? `배우는 편이 좋습니다 (공격 범위와 위력 ${Math.round(data.gain * 100)}% 상승).` : "배우지 않는 편이 낫습니다. 지금 기술보다 나은 점이 적습니다.";
+  return `<h3>${esc(data.name)}의 새 기술</h3>
+    <p>${moveLabel(data.move)}</p><p>${verdict}</p>
+    ${data.forget ? `<p>${data.learn ? "잊을 기술" : "그래도 배운다면 잊을 기술"}: ${moveLabel(data.forget)}</p>` : ""}
+    <p class="muted">위력, 명중률, 자기 타입, 공격 능력치, 타입 다양성으로 비교합니다. 특성과 추가 효과는 직접 확인하세요.</p>`;
+}
+
 function shopView(scene) {
+  const learning = adviseLearn(scene);
+  if (learning) return learnView(learning);
   const data = adviseShop(scene);
-  if (!data) return `<p class="muted">전투에서 이겨 보상을 고르는 화면이 되면 추천이 표시됩니다.</p>`;
+  if (!data) return `<p class="muted">전투에서 이겨 보상을 고르는 화면이 되면 추천이 표시됩니다. 새 기술을 배울 때는 잊을 기술을 알려 줍니다.</p>`;
   const to = t => (t ? ` → ${esc(t)}` : "");
   return `<h3>보상 추천</h3>
     ${data.rewards.map((r, i) => `<div class="row"><div class="line">${i === 0 && r.score >= 30 ? `<span class="pick">추천</span>` : ""}
       <b>${esc(r.name)}</b>${to(r.target)}<span class="end">${r.score}점</span></div>
-      <div class="muted">왼쪽에서 ${r.index + 1}번째 · ${TIERS[r.tier] ?? ""} · ${esc(r.reason)}</div></div>`).join("")}
+      <div class="muted">왼쪽에서 ${r.index + 1}번째 · ${TIERS[r.tier] ?? ""} · ${esc(r.reason)}</div>${swapLine(r.swap)}</div>`).join("")}
     ${data.reroll ? `<p class="${data.reroll.reroll ? "warn" : "muted"}">${data.reroll.text}</p>` : ""}
     <h3>유료 상점</h3>
     ${data.plan.map(p => `<div class="line"><b>${esc(p.name)}</b>${to(p.target)} <span class="muted">${esc(p.reason)}</span><span class="end">${won(p.cost)}</span></div>`).join("")
@@ -129,6 +150,8 @@ function deckView(scene, members, target) {
     ${best.fusions.map(fusionRow).join("")}${kept.map(solo).join("")}${best.solos.map(solo).join("")}
     <h3>겹치는 약점</h3>
     ${shared.map(s => `<div class="line">${badge(s.type)} 약점 ${s.weak}마리 · 반감/무효 ${s.safe}마리</div>`).join("") || `<p>2마리 이상 겹치는 약점이 없습니다.</p>`}
+    ${[...best.solos, ...kept].map(m => [m, defenseProfile(m.types).quad]).filter(([, q]) => q.length)
+      .map(([m, q]) => `<div class="warn">${esc(m.name)} 4배 약점 ${badges(q)}</div>`).join("")}
     <h3>약점을 찌를 기술이 없는 타입</h3>
     <p>${badges(uncovered) || "없음"}</p>
     <p class="muted">현재 파티가 가진 기술의 기본 타입 기준입니다. 융합하면 두 포켓몬의 기술 중 4개만 남깁니다.</p>`;
@@ -166,7 +189,9 @@ function waveRow([wave, e]) {
   return `<div class="row"><div class="line"><b>${wave}</b> ${esc(e.trainer ?? (e.event ? "이벤트" : e.foes.join(", ") || "-"))}
       <span class="end muted">${e.turns ? `${e.turns}턴` : ""}</span></div>
     ${e.faints.map(f => `<div class="warn">${esc(f.name)} 쓰러짐${f.foe ? ` · ${esc(f.foe)}${f.move ? `의 ${esc(f.move)}` : ""}` : ""}</div>`).join("")}
+    ${e.shop?.options.length && !picked ? `<div class="muted">보상을 고르지 않음</div>` : ""}
     ${picked ? `<div class="muted">보상 ${esc(picked.name)}${e.shop.rerolls ? ` · 리롤 ${e.shop.rerolls}번` : ""}</div>` : ""}
+    ${e.shop?.fusion ? `<div class="muted">융합 ${esc(e.shop.fusion.base)} ← ${esc(e.shop.fusion.material)} ${badges(e.shop.fusion.after)}</div>` : ""}
     ${e.shop?.bought.length ? `<div class="muted">구매 ${e.shop.bought.map(b => `${esc(b.name)} ${won(b.cost)}`).join(", ")}</div>` : ""}</div>`;
 }
 
