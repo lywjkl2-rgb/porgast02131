@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         포켓로그 어시스턴트
 // @namespace    https://github.com/lywjkl2-rgb/porgast02131
-// @version      0.7.0
+// @version      0.8.0
 // @description  상점 추천, 공략, 융합 조합, 플레이 기록과 피드백을 보여주는 오버레이
 // @match        https://pokerogue.net/*
 // @run-at       document-start
@@ -276,6 +276,46 @@
     return { shared: shared.sort((a, b) => b.weak - b.safe - (a.weak - a.safe)), uncovered };
   }
 
+  // src/boss.js
+  var FINAL_BOSS_WAVE = 200;
+  var LAST_TERA_FROM = 191;
+  var FINAL_LEVEL_CAP = 200;
+  var DRAGON = 15;
+  var STELLAR = 18;
+  var cannonLevelBoost = (level) => 1 + Math.min(1, Math.max(0, level - FINAL_LEVEL_CAP) / (FINAL_LEVEL_CAP * 0.05));
+  var teraDefense = (types, tera) => tera === STELLAR || !(tera in TYPE_NAMES) ? types : [tera];
+  var typesOf = (p) => p.getTypes({ includeTeraType: false, bypassSummonData: true }).filter((t) => t >= 0);
+  function shardGain(p, tera) {
+    const types = typesOf(p);
+    const now = Math.min(effectiveness(DRAGON, types), effectiveness(DRAGON, teraDefense(types, p.getTeraType?.())));
+    return now - effectiveness(DRAGON, teraDefense(types, tera));
+  }
+  function finalPrep(scene) {
+    const wave = scene.currentBattle?.waveIndex;
+    const party = scene.getPlayerParty();
+    if (!scene.gameMode.isClassic || !(wave >= 165 && wave <= FINAL_BOSS_WAVE) || !party.length) return null;
+    const members = party.map((p) => {
+      const types = typesOf(p);
+      const tera = p.getTeraType();
+      return {
+        name: p.getNameToRender(),
+        level: p.level,
+        types,
+        tera,
+        plain: effectiveness(DRAGON, types),
+        withTera: effectiveness(DRAGON, teraDefense(types, tera)),
+        boost: cannonLevelBoost(p.level)
+      };
+    });
+    return {
+      wave,
+      members,
+      teraUsed: wave >= LAST_TERA_FROM ? scene.arena.playerTerasUsed > 0 : null,
+      guarded: members.some((m) => m.plain < 1),
+      teraGuards: members.filter((m) => m.withTera < 1).map((m) => m.name)
+    };
+  }
+
   // src/guide.js
   var G = "game";
   var C = "community";
@@ -337,7 +377,11 @@
       [C, "180웨이브 전에 부활·회복에 쓸 돈을 남겨 두세요."],
       [G, "무한다이노 1페이즈 기술: 무한다이빔(드래곤)·오물폭탄(독)·화염방사(불꽃)·코스믹파워."],
       [G, "2페이즈는 무한다이맥스로 변하고 우리 쪽만 2마리가 나가는 더블 배틀이 됩니다. 기술은 다이맥스포(드래곤)·크로스포이즌(독)·화염방사(불꽃)·HP회복이고, 매 턴 우리 도구를 빼앗습니다."],
-      [G, "그래서 살아 있는 포켓몬이 2마리 이상이어야 2페이즈가 수월합니다. 강철은 드래곤을 반감하고 독을 무효로 하지만 화염방사에 약합니다."]
+      [G, "테라스탈은 10웨이브 구간마다 한 번입니다. 191~200웨이브가 한 구간이라 195 라이벌에게 쓰면 200웨이브에서는 쓸 수 없습니다."],
+      [G, "다이맥스포는 페어리에게 무효, 강철에게 반감입니다. 테라피스 페어리나 강철이 나오면 에이스에게 써 두세요. 페어리는 크로스포이즌, 강철은 화염방사가 약점입니다."],
+      [G, "다이맥스포는 레벨이 200을 넘은 상대에게 더 강해져 210이면 두 배가 됩니다. 막바지에는 이상한사탕을 쓰지 마세요."],
+      [G, "부활의씨앗은 2페이즈에서 빼앗길 수 있습니다. 195 라이벌에게 둘 중 하나를 써야 한다면 씨앗을 쓰고 테라스탈을 남기세요."],
+      [G, "2페이즈는 더블 배틀이니 살아 있는 포켓몬이 2마리 이상이어야 2페이즈가 수월합니다. 강철은 드래곤을 반감하고 독을 무효로 하지만 화염방사에 약합니다."]
     ] }
   ];
   var ENDLESS = [
@@ -625,6 +669,13 @@
     const [floor, cap, rise] = who === carry ? [46, 76, 250] : [34, 54, 150];
     return { ...result(Math.min(cap, floor + swap.gain * rise), `${label}공격 범위와 위력 ${Math.round(swap.gain * 100)}% 상승`, who), swap };
   }
+  function rateShard(type, { carry, wave, teraUsed }, usable, result) {
+    if (wave >= LAST_TERA_FROM && teraUsed) return result(5, "최종 보스까지 쓸 테라스탈을 이미 사용함", null);
+    const [best] = usable.map((p) => ({ p, gain: shardGain(p, type.teraType) })).sort((a, b) => b.gain - a.gain || (b.p === carry) - (a.p === carry));
+    if (!best || best.gain <= 0) return result(24, "테라스탈 타입 변경");
+    const who = usable.includes(carry) && shardGain(carry, type.teraType) > 0 ? carry : best.p;
+    return result((who === carry ? 50 : 36) + shardGain(who, type.teraType) * 34, `최종 보스의 다이맥스포(드래곤)를 ${type.teraType === 17 ? "무효로" : "반감해"} 받을 수 있음`, who);
+  }
   function rate(type, ctx) {
     const { party, carry, endless, wave, danger, stackOf } = ctx;
     const id = itemId(type);
@@ -659,6 +710,10 @@
       return need[1] ? result(48 + need[1] * 8 + (need[0] === carry ? 12 : 0), "공격 기술 PP 부족", need[0]) : result(8, "PP가 아직 충분함");
     }
     const early = Math.max(0, 1 - wave / (endless ? 700 : 150));
+    if (!endless && wave >= LAST_TERA_FROM && (id === "RARE_CANDY" || id === "RARER_CANDY") && party.some((p) => p.level >= FINAL_LEVEL_CAP)) {
+      return result(8, `레벨 ${FINAL_LEVEL_CAP}을 넘으면 최종 보스의 다이맥스포가 더 아파짐`, null);
+    }
+    if (id === "TERA_SHARD" && usable && !endless && wave >= 100) return rateShard(type, ctx, usable, result);
     if (id === "EXP_SHARE") return result(52 + 32 * early, "안 싸운 포켓몬도 경험치 획득");
     if (id === "EXP_CHARM") return result(34 + 36 * early, "경험치 25% 증가");
     if (id === "SUPER_EXP_CHARM") return result(38 + 44 * early, "경험치 60% 증가");
@@ -676,6 +731,7 @@
       return result(base2 + need, amount);
     }
     if (id in BALL) {
+      if (!endless && wave >= 190 && party.length >= 6) return result(BALL[id] * 0.15, "이번 런에서 쓸 일이 거의 없음");
       const room = party.length < 6 ? 14 : 0;
       if (!endless && !room && wave >= 100) return result(BALL[id] * 0.6, "파티가 가득 차 쓸 일이 적음");
       return result(BALL[id] + room + (endless && id === "MASTER_BALL" ? 14 : 0), room ? "파티에 빈자리가 있음" : "포획용");
@@ -712,6 +768,10 @@
       const left = ctx.boostLeft?.(id, type.stat) ?? 0;
       if (left >= Math.min(ahead, 4)) return result(12, `같은 효과가 ${left}배틀 남아 있음`);
       if (ahead > 5) return result(26, "5배틀만 지속");
+      if (!endless && danger.wave === FINAL_BOSS_WAVE) {
+        if (type.stat === STAT.SPDEF) return result(66, "5배틀 지속, 최종 보스의 다이맥스포는 특수 공격");
+        if (type.stat === STAT.DEF) return result(24, "최종 보스의 주력 기술은 특수 공격이라 효과가 적음");
+      }
       const worth = id === "DIRE_HIT" ? 64 : { [main]: 70, [STAT.SPD]: 60, [STAT_ACC]: 52 }[type.stat] ?? 50;
       return result(worth, `5배틀 지속, ${danger.wave}웨이브 대비`);
     }
@@ -810,6 +870,7 @@
       carry: findCarry(party),
       endless: endlessMode(scene.gameMode),
       danger: nextDanger(scene.gameMode, wave),
+      teraUsed: scene.arena?.playerTerasUsed > 0,
       wallet: scene.money,
       money: (multiplier) => scene.getWaveMoneyAmount(multiplier),
       boostLeft: (id, stat) => scene.modifiers.find((m) => m.type?.id === id && m.stat === stat)?.getBattleCount?.() ?? 0,
@@ -888,7 +949,7 @@
       }
     }
   }
-  var typesOf = (p) => p.getTypes({ includeTeraType: false, bypassSummonData: true }).filter((t) => t >= 0);
+  var typesOf2 = (p) => p.getTypes({ includeTeraType: false, bypassSummonData: true }).filter((t) => t >= 0);
   function describeFaint(scene, pokemon) {
     const hit = pokemon.turnData?.attacksReceived?.[0];
     const faint = { name: pokemon.getNameToRender(), level: pokemon.level };
@@ -1016,7 +1077,8 @@
         carry: p === carry,
         fused: Boolean(p.fusionSpecies),
         moves: p.getMoveset(true).map((m) => m.getMove()).map((m) => ({ name: m.name, type: m.type, attack: m.category !== CATEGORY_STATUS2 })),
-        types: typesOf(p)
+        types: typesOf2(p),
+        tera: p.getTeraType?.()
       }));
       run.wave = Math.max(run.wave, wave);
       run.money = scene.money;
@@ -1045,6 +1107,11 @@
       const entry = waveOf(wave);
       readFaints(scene, wave);
       if (phaseName === "CommandPhase" || phaseName === "SelectModifierPhase") readSilentFaints(scene, wave);
+      const tera = !entry.tera && scene.getPlayerParty().find((p) => p.isTerastallized);
+      if (tera) {
+        entry.tera = { name: tera.getNameToRender(), type: tera.getTeraType() };
+        dirty = true;
+      }
       if (phaseName === "CommandPhase") {
         if (run.result === "loss") {
           if (run.losses.at(-1)?.wave === wave) run.retries++;
@@ -1085,7 +1152,7 @@
           trainer: entry.trainer,
           faints: [...entry.faints],
           // 이미 나온 상대만 적는다. 재도전할 때 남은 상대를 미리 알려 주지 않기 위해서다.
-          left: scene.getEnemyParty().filter((e) => e.hp > 0 && entry.foes.includes(e.getNameToRender())).map((e) => ({ name: e.getNameToRender(), level: e.level, types: typesOf(e) }))
+          left: scene.getEnemyParty().filter((e) => e.hp > 0 && entry.foes.includes(e.getNameToRender())).map((e) => ({ name: e.getNameToRender(), level: e.level, types: typesOf2(e) }))
         });
         dirty = true;
         flush();
@@ -1213,25 +1280,46 @@
     const stuck = attacks2.length ? (loss.left ?? []).filter((e) => !attacks2.some((m) => effectiveness(m.type, e.types) > 1)) : [];
     if (stuck.length) out.push(["bad", `${names(stuck)}의 약점을 찌를 공격 기술이 파티에 없었습니다.`]);
   }
+  function reviewFinalBoss(run, loss, out) {
+    const hits = loss.faints.filter((f) => f.type === DRAGON).length;
+    const teraWave = Object.keys(run.waves).map(Number).find((w) => w >= LAST_TERA_FROM && w < FINAL_BOSS_WAVE && run.waves[w].tera);
+    if (teraWave) {
+      const { name: name2, type } = run.waves[teraWave].tera;
+      out.push(["bad", `${teraWave}웨이브에서 ${name2}의 테라스탈(${TYPE_NAMES[type]})을 써서 최종 보스전에는 남지 않았습니다. 191~200웨이브에서는 한 번만 쓸 수 있습니다.`]);
+    }
+    if (!hits) return;
+    if (!run.party.some((p) => effectiveness(DRAGON, p.types) < 1)) {
+      out.push(["bad", `최종 보스의 드래곤 타입 기술(다이맥스포)에 ${hits}마리가 쓰러졌습니다. 이 타입을 반감·무효로 받을 멤버가 없었습니다.`]);
+    }
+    const shards = Object.entries(run.waves).filter(([w, e]) => w >= 100 && e.shop?.picked).flatMap(([w, e]) => e.shop.options.filter((o) => o.id === "TERA_SHARD" && o.name !== e.shop.picked.name && [17, 8].some((t) => o.name.endsWith(TYPE_NAMES[t]))).map((o) => ({ w, name: o.name })));
+    const carry = run.party.find((p) => p.carry);
+    if (shards.length && carry && effectiveness(DRAGON, teraDefense(carry.types, carry.tera)) >= 1) {
+      out.push(["bad", `${shards.map((s) => `${s.w}웨이브 ${s.name}`).join(", ")}를 고르지 않았습니다. 에이스의 테라 타입을 바꿨다면 다이맥스포를 무효·반감으로 받을 수 있었습니다.`]);
+    }
+    out.push(["tip", "195 라이벌에게는 부활의씨앗을 쓰더라도 테라스탈을 남기세요. 부활의씨앗은 2페이즈에서 빼앗길 수 있지만 테라스탈은 그렇지 않습니다."]);
+    out.push(["tip", "강철·페어리 포켓몬을 한 마리 준비하거나, 에이스의 테라 타입을 페어리·강철로 바꿔 두세요. 196~199웨이브 상점의 스페셜가드도 도움이 됩니다."]);
+  }
   function review(run, runs = []) {
     const out = [];
     const faints = allFaints(run);
     const recorded = Object.keys(run.waves).length;
     const loss = run.result === "loss" ? run.losses.at(-1) : null;
     if (loss) reviewLoss(run, loss, out);
+    const finalBoss = loss?.wave === FINAL_BOSS_WAVE && run.mode === "classic";
+    if (finalBoss) reviewFinalBoss(run, loss, out);
     const typed = faints.filter((f) => f.type in TYPE_NAMES);
     const [type, hits] = top(typed.map((f) => f.type));
-    if (hits >= (run.result === "win" ? 3 : 2)) {
+    if (hits >= (run.result === "win" ? 3 : 2) && !(finalBoss && type === DRAGON)) {
       const weak = run.party.filter((p) => effectiveness(type, p.types) > 1).length;
       out.push(["bad", `${TYPE_NAMES[type]} 타입 기술에 ${hits}번 쓰러졌습니다.${weak ? ` 마지막 파티에서 ${weak}마리가 이 타입에 약합니다.` : ""}`]);
       const safe = run.party.filter((p) => effectiveness(type, p.types) < 1);
       out.push(["tip", safe.length ? `${TYPE_NAMES[type]} 타입 공격에는 반감·무효인 ${josa(names(safe), "으로", "로")} 교체해 받아 보세요.` : `${TYPE_NAMES[type]} 타입을 반감하거나 무효로 하는 멤버를 넣어 보세요.`]);
     }
-    const [victim, times] = top(faints.map((f) => f.name));
-    if (times >= 3 && times >= recorded * 0.03) out.push(["bad", `${josa(victim, "이", "가")} ${times}번으로 가장 많이 쓰러졌습니다. 일찍 교체하거나 회복 도구를 몰아주세요.`]);
+    const [victim, times2] = top(faints.map((f) => f.name));
+    if (times2 >= 3 && times2 >= recorded * 0.03) out.push(["bad", `${josa(victim, "이", "가")} ${times2}번으로 가장 많이 쓰러졌습니다. 일찍 교체하거나 회복 도구를 몰아주세요.`]);
     const [start, cluster] = top(faints.map((f) => decade(f.wave)));
     const waves = new Set(faints.filter((f) => decade(f.wave) === start).map((f) => f.wave));
-    if (cluster >= 3 && !(waves.size === 1 && !waves.has(loss?.wave))) {
+    if (cluster >= 3 && !(finalBoss && waves.size === 1) && !(waves.size === 1 && !waves.has(loss?.wave))) {
       const hard = run.mode === "classic" && CLASSIC_WAVES.find((w) => waves.size === 1 ? waves.has(w.wave) : w.hard && decade(w.wave) === start);
       out.push(["bad", `${start}~${start + 9}웨이브에서 ${cluster}번 쓰러졌습니다.${hard ? ` ${hard.wave}웨이브 ${hard.name} 구간입니다.` : ""}`]);
       if (hard) out.push(["tip", `${hard.wave}웨이브 직전 상점에서 회복과 능력치 강화 도구를 챙기세요.`]);
@@ -1242,7 +1330,7 @@
       const killer = top(fallen.map((f) => f.foe).filter(Boolean))[0] ?? trainer ?? foes[0];
       out.push(["bad", `가장 위험했던 전투는 ${wave}웨이브${killer ? `의 ${killer}` : ""}입니다. ${fallen.length}마리(${names(fallen)})가 쓰러졌습니다.`]);
     }
-    const slow = Object.entries(run.waves).filter(([w, e]) => !e.trainer && e.turns >= 8 && e.foes.length && w !== risky?.[0]).sort((a, b) => b[1].turns - a[1].turns)[0];
+    const slow = Object.entries(run.waves).filter(([w, e]) => !e.trainer && e.turns >= 8 && e.foes.length && w !== risky?.[0] && Number(w) !== loss?.wave).sort((a, b) => b[1].turns - a[1].turns)[0];
     if (slow) out.push(["tip", `${slow[0]}웨이브 ${slow[1].foes[0]}에게 ${slow[1].turns}턴이 걸렸습니다. 이런 상대에게 통하는 공격 타입을 하나 더 갖추면 PP와 체력을 아낄 수 있습니다.`]);
     const shop = shopStats(run);
     for (const m of shop.misses.slice(0, 3)) {
@@ -1306,11 +1394,24 @@
     ${data.forget ? `<p>${data.learn ? "잊을 기술" : "그래도 배운다면 잊을 기술"}: ${moveLabel(data.forget)}</p>` : ""}
     <p class="muted">위력, 명중률, 자기 타입, 공격 능력치, 타입 다양성으로 비교합니다. 특성과 추가 효과는 직접 확인하세요.</p>`;
   }
+  var times = (v) => `×${Number(v.toFixed(2))}`;
+  function finalPrepView(scene, from = LAST_TERA_FROM - 1) {
+    const prep = finalPrep(scene);
+    if (!prep || prep.wave < from) return "";
+    const { members, teraUsed, guarded, teraGuards } = prep;
+    const tera = teraUsed === null ? `<p>테라스탈은 10웨이브마다 한 번입니다. <b>191~200웨이브에서도 한 번뿐</b>이라 195 라이벌에게 쓰면 200웨이브에서는 쓸 수 없습니다.</p>` : teraUsed ? `<p class="warn">이번 구간의 테라스탈을 이미 썼습니다. 200웨이브까지 다시 쓸 수 없습니다.</p>` : `<p class="warn"><b>테라스탈 1회 남음.</b> 200웨이브까지 회복되지 않습니다. ${prep.wave < 200 ? "최종 보스용으로 아끼세요." : "2페이즈의 다이맥스포에 맞춰 쓰세요."}</p>`;
+    const advice = guarded ? "" : teraGuards.length && !teraUsed ? `<p>타입만으로 받아낼 멤버는 없습니다. ${esc(teraGuards.join("·"))}의 테라스탈이 유일한 대비책입니다.</p>` : `<p class="warn">다이맥스포를 반감·무효로 받을 방법이 없습니다. 강철·페어리 포켓몬을 넣거나${teraUsed ? "" : " 테라피스 페어리·강철을 고르고"} 스페셜가드를 챙기세요.</p>`;
+    return `<h3>최종 보스 준비</h3>${tera}
+    <p>2페이즈 주력기 <b>다이맥스포</b> ${badge(DRAGON)}를 받는 배율입니다.</p>
+    ${members.map((m) => `<div class="line"><b>${esc(m.name)}</b> ${times(m.plain * m.boost)}${m.boost > 1 ? ` <span class="muted">Lv.${m.level}</span>` : ""}${teraUsed ? "" : `<span class="end">테라 ${badge(m.tera)} ${times(m.withTera * m.boost)}</span>`}</div>`).join("")}
+    ${advice}
+    <p class="muted">레벨이 200을 넘으면 더 아프게 맞습니다. 2페이즈 보스는 턴마다 도구를 하나씩 빼앗으므로 부활의씨앗은 끝까지 남는다는 보장이 없습니다.</p>`;
+  }
   function shopView(scene) {
     const learning = adviseLearn(scene);
     if (learning) return learnView(learning);
     const data = adviseShop(scene);
-    if (!data) return `<p class="muted">전투에서 이겨 보상을 고르는 화면이 되면 추천이 표시됩니다. 새 기술을 배울 때는 잊을 기술을 알려 줍니다.</p>`;
+    if (!data) return `${finalPrepView(scene)}<p class="muted">전투에서 이겨 보상을 고르는 화면이 되면 추천이 표시됩니다. 새 기술을 배울 때는 잊을 기술을 알려 줍니다.</p>`;
     const to = (t) => t ? ` → ${esc(t)}` : "";
     return `<h3>보상 추천</h3>
     ${data.rewards.map((r, i) => `<div class="row"><div class="line">${i === 0 && r.score >= 30 ? `<span class="pick">추천</span>` : ""}
@@ -1320,6 +1421,7 @@
     <h3>유료 상점</h3>
     ${data.plan.map((p) => `<div class="line"><b>${esc(p.name)}</b>${to(p.target)} <span class="muted">${esc(p.reason)}</span><span class="end">${won(p.cost)}</span></div>`).join("") || `<p>지금 꼭 살 것은 없습니다. 돈을 아끼세요.</p>`}
     ${data.plan.length ? `<p class="warn">보상을 고르면 상점이 닫힙니다. 유료 물건을 먼저 사세요.</p>` : ""}
+    ${finalPrepView(scene)}
     <p class="muted">에이스는 레벨과 능력치가 가장 높은 ${esc(data.carry)} 기준입니다. 점수는 공략의 우선순위에 웨이브와 파티 상태를 더한 참고값입니다.</p>`;
   }
   var tipList = (tips) => tips.map(([kind, text]) => `<div class="row"><span class="src ${kind}">${kind === "game" ? "게임 확인" : "커뮤니티"}</span> ${esc(text)}</div>`).join("");
@@ -1328,9 +1430,9 @@
     return stages.map((s) => `<details data-key="${s.from}-${s.to}"${s === now || !now && s === stages[0] ? " open" : ""}>
     <summary>${s.from}~${s.to} ${esc(s.title)}${s === now ? ` <span class="pick">지금</span>` : ""}</summary>${tipList(s.tips)}</details>`).join("");
   }
-  function classicView(wave) {
+  function classicView(scene, wave) {
     const next = wave ? CLASSIC_WAVES.filter((w) => w.wave >= wave) : CLASSIC_WAVES;
-    return `${stagesView(CLASSIC, wave)}
+    return `${wave ? finalPrepView(scene, 165) : ""}${stagesView(CLASSIC, wave)}
     <h3>${wave ? "남은 고정 배틀" : "고정 배틀"}</h3>
     ${next.map((w) => `<div class="line"><span class="${w.hard ? "warn" : "muted"}">${w.wave}</span> ${esc(w.name)}
       <span class="end muted">${w.reward ? `보상 ${w.reward}` : ""}</span></div>`).join("")}`;
@@ -1352,7 +1454,7 @@
     return `<div class="toggle"><button data-guide="classic" aria-pressed="${shown === "classic"}">클래식</button>
     <button data-guide="endless" aria-pressed="${shown === "endless"}">엔드리스</button></div>
     ${danger ? `<p><b>${wave}웨이브</b> · 다음 고비 <b>${danger.wave}</b> ${esc(danger.name)} (${danger.wave - wave}웨이브 뒤)</p>` : ""}
-    ${shown === "classic" ? classicView(wave) : `${stagesView(ENDLESS, wave)}
+    ${shown === "classic" ? classicView(scene, wave) : `${stagesView(ENDLESS, wave)}
       <h3>최종 덱 역할</h3>
       ${ENDLESS_ROLES.map((r) => `<div class="row"><div class="line"><b>${r.role}</b> ${esc(r.pick)}</div><div class="muted">${esc(r.detail)}</div></div>`).join("")}
       <h3>보스 처리·도주 포켓몬 만들기</h3>

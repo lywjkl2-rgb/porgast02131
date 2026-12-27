@@ -1,4 +1,5 @@
 import { endlessRole, FINAL_WAVE, milestones, readTokens, tokenMultipliers } from "./endless.js";
+import { DRAGON, finalPrep, LAST_TERA_FROM } from "./boss.js";
 import { analyzeTeam, bestPairing, MAX_SPLICED, PARTY_MAX, rankFusions, readMember, splicerPlan } from "./fusion.js";
 import { CLASSIC, CLASSIC_WAVES, currentStage, ENDLESS, ENDLESS_BUILDS, ENDLESS_ROLES, nextDanger, SOURCES } from "./guide.js";
 import { allFaints, review, shopStats } from "./review.js";
@@ -37,11 +38,34 @@ function learnView(data) {
     <p class="muted">위력, 명중률, 자기 타입, 공격 능력치, 타입 다양성으로 비교합니다. 특성과 추가 효과는 직접 확인하세요.</p>`;
 }
 
+const times = v => `×${Number(v.toFixed(2))}`;
+
+/** 최종 보스 준비. from: 이 웨이브부터 보여 준다. */
+function finalPrepView(scene, from = LAST_TERA_FROM - 1) {
+  const prep = finalPrep(scene);
+  if (!prep || prep.wave < from) return "";
+  const { members, teraUsed, guarded, teraGuards } = prep;
+  const tera = teraUsed === null
+    ? `<p>테라스탈은 10웨이브마다 한 번입니다. <b>191~200웨이브에서도 한 번뿐</b>이라 195 라이벌에게 쓰면 200웨이브에서는 쓸 수 없습니다.</p>`
+    : teraUsed
+      ? `<p class="warn">이번 구간의 테라스탈을 이미 썼습니다. 200웨이브까지 다시 쓸 수 없습니다.</p>`
+      : `<p class="warn"><b>테라스탈 1회 남음.</b> 200웨이브까지 회복되지 않습니다. ${prep.wave < 200 ? "최종 보스용으로 아끼세요." : "2페이즈의 다이맥스포에 맞춰 쓰세요."}</p>`;
+  const advice = guarded ? ""
+    : teraGuards.length && !teraUsed ? `<p>타입만으로 받아낼 멤버는 없습니다. ${esc(teraGuards.join("·"))}의 테라스탈이 유일한 대비책입니다.</p>`
+      : `<p class="warn">다이맥스포를 반감·무효로 받을 방법이 없습니다. 강철·페어리 포켓몬을 넣거나${teraUsed ? "" : " 테라피스 페어리·강철을 고르고"} 스페셜가드를 챙기세요.</p>`;
+  return `<h3>최종 보스 준비</h3>${tera}
+    <p>2페이즈 주력기 <b>다이맥스포</b> ${badge(DRAGON)}를 받는 배율입니다.</p>
+    ${members.map(m => `<div class="line"><b>${esc(m.name)}</b> ${times(m.plain * m.boost)}${m.boost > 1 ? ` <span class="muted">Lv.${m.level}</span>` : ""}${
+      teraUsed ? "" : `<span class="end">테라 ${badge(m.tera)} ${times(m.withTera * m.boost)}</span>`}</div>`).join("")}
+    ${advice}
+    <p class="muted">레벨이 200을 넘으면 더 아프게 맞습니다. 2페이즈 보스는 턴마다 도구를 하나씩 빼앗으므로 부활의씨앗은 끝까지 남는다는 보장이 없습니다.</p>`;
+}
+
 function shopView(scene) {
   const learning = adviseLearn(scene);
   if (learning) return learnView(learning);
   const data = adviseShop(scene);
-  if (!data) return `<p class="muted">전투에서 이겨 보상을 고르는 화면이 되면 추천이 표시됩니다. 새 기술을 배울 때는 잊을 기술을 알려 줍니다.</p>`;
+  if (!data) return `${finalPrepView(scene)}<p class="muted">전투에서 이겨 보상을 고르는 화면이 되면 추천이 표시됩니다. 새 기술을 배울 때는 잊을 기술을 알려 줍니다.</p>`;
   const to = t => (t ? ` → ${esc(t)}` : "");
   return `<h3>보상 추천</h3>
     ${data.rewards.map((r, i) => `<div class="row"><div class="line">${i === 0 && r.score >= 30 ? `<span class="pick">추천</span>` : ""}
@@ -52,6 +76,7 @@ function shopView(scene) {
     ${data.plan.map(p => `<div class="line"><b>${esc(p.name)}</b>${to(p.target)} <span class="muted">${esc(p.reason)}</span><span class="end">${won(p.cost)}</span></div>`).join("")
       || `<p>지금 꼭 살 것은 없습니다. 돈을 아끼세요.</p>`}
     ${data.plan.length ? `<p class="warn">보상을 고르면 상점이 닫힙니다. 유료 물건을 먼저 사세요.</p>` : ""}
+    ${finalPrepView(scene)}
     <p class="muted">에이스는 레벨과 능력치가 가장 높은 ${esc(data.carry)} 기준입니다. 점수는 공략의 우선순위에 웨이브와 파티 상태를 더한 참고값입니다.</p>`;
 }
 
@@ -66,9 +91,9 @@ function stagesView(stages, wave) {
     <summary>${s.from}~${s.to} ${esc(s.title)}${s === now ? ` <span class="pick">지금</span>` : ""}</summary>${tipList(s.tips)}</details>`).join("");
 }
 
-function classicView(wave) {
+function classicView(scene, wave) {
   const next = wave ? CLASSIC_WAVES.filter(w => w.wave >= wave) : CLASSIC_WAVES;
-  return `${stagesView(CLASSIC, wave)}
+  return `${wave ? finalPrepView(scene, 165) : ""}${stagesView(CLASSIC, wave)}
     <h3>${wave ? "남은 고정 배틀" : "고정 배틀"}</h3>
     ${next.map(w => `<div class="line"><span class="${w.hard ? "warn" : "muted"}">${w.wave}</span> ${esc(w.name)}
       <span class="end muted">${w.reward ? `보상 ${w.reward}` : ""}</span></div>`).join("")}`;
@@ -92,7 +117,7 @@ function guideView(scene, members, state) {
   return `<div class="toggle"><button data-guide="classic" aria-pressed="${shown === "classic"}">클래식</button>
     <button data-guide="endless" aria-pressed="${shown === "endless"}">엔드리스</button></div>
     ${danger ? `<p><b>${wave}웨이브</b> · 다음 고비 <b>${danger.wave}</b> ${esc(danger.name)} (${danger.wave - wave}웨이브 뒤)</p>` : ""}
-    ${shown === "classic" ? classicView(wave) : `${stagesView(ENDLESS, wave)}
+    ${shown === "classic" ? classicView(scene, wave) : `${stagesView(ENDLESS, wave)}
       <h3>최종 덱 역할</h3>
       ${ENDLESS_ROLES.map(r => `<div class="row"><div class="line"><b>${r.role}</b> ${esc(r.pick)}</div><div class="muted">${esc(r.detail)}</div></div>`).join("")}
       <h3>보스 처리·도주 포켓몬 만들기</h3>

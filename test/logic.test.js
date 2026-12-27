@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { CLASSIC, CLASSIC_WAVES, currentStage, ENDLESS, nextDanger } from "../src/guide.js";
 import { createRecorder, matchRun, prune } from "../src/history.js";
+import { cannonLevelBoost, shardGain } from "../src/boss.js";
 import { josa, review, shopStats } from "../src/review.js";
 import { combine, findCarry, natureValue, planPurchases, rate, rateSplicer, rerollAdvice } from "../src/shop.js";
 import { planMove } from "../src/moves.js";
@@ -394,4 +395,37 @@ test("기록기: 전투 기록 없이 쓰러진 것도 한 번만 적는다", ()
   const entry = recorder.current.waves[65];
   assert.deepEqual(entry.faints, [{ name: "에이스", level: 50, event: true }]);
   assert.equal(entry.paid, 600);
+});
+
+test("최종 보스 패배: 테라스탈 시점과 놓친 테라피스를 짚는다", () => {
+  const faints = ["가", "나"].map(name => ({ name, foe: "무한다이노", move: "다이맥스포", type: 15 }));
+  const shard = name => ({ faints: [], foes: [], turns: 1, shop: { options: [{ id: "TERA_SHARD", name, score: 24 }], picked: { name: "금구슬", score: 24 } } });
+  const run = makeRun({
+    wave: 200, party: [{ name: "가", level: 201, carry: true, types: [12, 15], tera: 12 }, { name: "나", level: 200, types: [0], tera: 0 }],
+    waves: { 131: shard("테라피스 페어리"), 189: shard("테라피스 불꽃"), 195: { faints: [], foes: [], turns: 7, tera: { name: "가", type: 12 } }, 200: { faints, foes: ["무한다이노"], turns: 13 } },
+    losses: [{ wave: 200, foes: ["무한다이노"], faints }],
+  });
+  const text = texts(review(run));
+  assert.match(text, /195웨이브에서 가의 테라스탈\(전기\)/);
+  assert.match(text, /131웨이브 테라피스 페어리를 고르지/);
+  assert.doesNotMatch(text, /불꽃를|13턴/);
+  run.party[0].tera = 17;
+  assert.doesNotMatch(texts(review(run)), /고르지 않았습니다/);
+});
+
+test("막바지 보상 점수는 최종 보스를 기준으로 한다", () => {
+  const p = (label, types, tera) => ({ ...fighter(label), level: 200, getTypes: () => types, getTeraType: () => tera });
+  const ace = p("에이스", [12, 15], 12);
+  const ctx = over => context([ace], { wave: 197, danger: { wave: 200 }, ...over });
+  const shard = teraType => ({ id: "TERA_SHARD", teraType, selectFilter: () => null });
+  assert.equal(shardGain(ace, 17), 1);
+  assert.equal(shardGain(ace, 9), 0);
+  assert(rate(shard(17), ctx()).score > rate(shard(8), ctx()).score);
+  assert(rate(shard(8), ctx()).score > 60);
+  assert.equal(rate(shard(9), ctx()).score, 24);
+  assert(rate(shard(17), ctx({ teraUsed: true })).score < 10);
+  const boost = stat => rate({ id: "TEMP_STAT_STAGE_BOOSTER", stat }, ctx()).score;
+  assert(boost(4) > 60 && boost(2) < 30);
+  assert(rate({ id: "RARE_CANDY", selectFilter: () => null }, ctx()).score < 10);
+  assert.deepEqual([200, 201, 210, 230].map(cannonLevelBoost), [1, 1.1, 2, 2]);
 });

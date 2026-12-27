@@ -1,4 +1,5 @@
 /** 기록을 돌아보는 피드백. 지나간 일만 다루고, 근거가 되는 횟수를 함께 적는다. */
+import { DRAGON, FINAL_BOSS_WAVE, LAST_TERA_FROM, teraDefense } from "./boss.js";
 import { CLASSIC_WAVES } from "./guide.js";
 import { defenseProfile, effectiveness, TYPE_NAMES } from "./types.js";
 
@@ -82,6 +83,29 @@ function reviewLoss(run, loss, out) {
   if (stuck.length) out.push(["bad", `${names(stuck)}의 약점을 찌를 공격 기술이 파티에 없었습니다.`]);
 }
 
+/** 최종 보스에게 졌을 때: 다이맥스포와 마지막 테라스탈을 본다. */
+function reviewFinalBoss(run, loss, out) {
+  const hits = loss.faints.filter(f => f.type === DRAGON).length;
+  const teraWave = Object.keys(run.waves).map(Number).find(w => w >= LAST_TERA_FROM && w < FINAL_BOSS_WAVE && run.waves[w].tera);
+  if (teraWave) {
+    const { name, type } = run.waves[teraWave].tera;
+    out.push(["bad", `${teraWave}웨이브에서 ${name}의 테라스탈(${TYPE_NAMES[type]})을 써서 최종 보스전에는 남지 않았습니다. 191~200웨이브에서는 한 번만 쓸 수 있습니다.`]);
+  }
+  if (!hits) return;
+  if (!run.party.some(p => effectiveness(DRAGON, p.types) < 1)) {
+    out.push(["bad", `최종 보스의 드래곤 타입 기술(다이맥스포)에 ${hits}마리가 쓰러졌습니다. 이 타입을 반감·무효로 받을 멤버가 없었습니다.`]);
+  }
+  // 고르지 않은 테라피스: 페어리는 무효, 강철은 반감
+  const shards = Object.entries(run.waves).filter(([w, e]) => w >= 100 && e.shop?.picked).flatMap(([w, e]) =>
+    e.shop.options.filter(o => o.id === "TERA_SHARD" && o.name !== e.shop.picked.name && [17, 8].some(t => o.name.endsWith(TYPE_NAMES[t]))).map(o => ({ w, name: o.name })));
+  const carry = run.party.find(p => p.carry);
+  if (shards.length && carry && effectiveness(DRAGON, teraDefense(carry.types, carry.tera)) >= 1) {
+    out.push(["bad", `${shards.map(s => `${s.w}웨이브 ${s.name}`).join(", ")}를 고르지 않았습니다. 에이스의 테라 타입을 바꿨다면 다이맥스포를 무효·반감으로 받을 수 있었습니다.`]);
+  }
+  out.push(["tip", "195 라이벌에게는 부활의씨앗을 쓰더라도 테라스탈을 남기세요. 부활의씨앗은 2페이즈에서 빼앗길 수 있지만 테라스탈은 그렇지 않습니다."]);
+  out.push(["tip", "강철·페어리 포켓몬을 한 마리 준비하거나, 에이스의 테라 타입을 페어리·강철로 바꿔 두세요. 196~199웨이브 상점의 스페셜가드도 도움이 됩니다."]);
+}
+
 /** [종류, 문장] 목록. 종류: good(잘한 점) / bad(아쉬운 점) / tip(다음에 해볼 것) */
 export function review(run, runs = []) {
   const out = [];
@@ -90,11 +114,13 @@ export function review(run, runs = []) {
 
   const loss = run.result === "loss" ? run.losses.at(-1) : null;
   if (loss) reviewLoss(run, loss, out);
+  const finalBoss = loss?.wave === FINAL_BOSS_WAVE && run.mode === "classic";
+  if (finalBoss) reviewFinalBoss(run, loss, out);
 
   // 쓰러진 원인
   const typed = faints.filter(f => f.type in TYPE_NAMES);
   const [type, hits] = top(typed.map(f => f.type));
-  if (hits >= (run.result === "win" ? 3 : 2)) {
+  if (hits >= (run.result === "win" ? 3 : 2) && !(finalBoss && type === DRAGON)) {
     const weak = run.party.filter(p => effectiveness(type, p.types) > 1).length;
     out.push(["bad", `${TYPE_NAMES[type]} 타입 기술에 ${hits}번 쓰러졌습니다.${weak ? ` 마지막 파티에서 ${weak}마리가 이 타입에 약합니다.` : ""}`]);
     const safe = run.party.filter(p => effectiveness(type, p.types) < 1);
@@ -108,7 +134,7 @@ export function review(run, runs = []) {
   // 몰려 있는 구간
   const [start, cluster] = top(faints.map(f => decade(f.wave)));
   const waves = new Set(faints.filter(f => decade(f.wave) === start).map(f => f.wave));
-  if (cluster >= 3 && !(waves.size === 1 && !waves.has(loss?.wave))) {
+  if (cluster >= 3 && !(finalBoss && waves.size === 1) && !(waves.size === 1 && !waves.has(loss?.wave))) {
     // 한 전투에서만 쓰러졌다면 그 전투가 무엇이었는지로 말한다.
     const hard = run.mode === "classic" && CLASSIC_WAVES.find(w => (waves.size === 1 ? waves.has(w.wave) : w.hard && decade(w.wave) === start));
     out.push(["bad", `${start}~${start + 9}웨이브에서 ${cluster}번 쓰러졌습니다.${hard ? ` ${hard.wave}웨이브 ${hard.name} 구간입니다.` : ""}`]);
@@ -123,7 +149,7 @@ export function review(run, runs = []) {
     const killer = top(fallen.map(f => f.foe).filter(Boolean))[0] ?? trainer ?? foes[0];
     out.push(["bad", `가장 위험했던 전투는 ${wave}웨이브${killer ? `의 ${killer}` : ""}입니다. ${fallen.length}마리(${names(fallen)})가 쓰러졌습니다.`]);
   }
-  const slow = Object.entries(run.waves).filter(([w, e]) => !e.trainer && e.turns >= 8 && e.foes.length && w !== risky?.[0]).sort((a, b) => b[1].turns - a[1].turns)[0];
+  const slow = Object.entries(run.waves).filter(([w, e]) => !e.trainer && e.turns >= 8 && e.foes.length && w !== risky?.[0] && Number(w) !== loss?.wave).sort((a, b) => b[1].turns - a[1].turns)[0];
   if (slow) out.push(["tip", `${slow[0]}웨이브 ${slow[1].foes[0]}에게 ${slow[1].turns}턴이 걸렸습니다. 이런 상대에게 통하는 공격 타입을 하나 더 갖추면 PP와 체력을 아낄 수 있습니다.`]);
 
   // 상점

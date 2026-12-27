@@ -188,7 +188,7 @@ export function createRecorder(getScene, store, runs = []) {
     run.party = party.map(p => ({
       name: p.getNameToRender(), level: p.level, carry: p === carry, fused: Boolean(p.fusionSpecies),
       moves: p.getMoveset(true).map(m => m.getMove()).map(m => ({ name: m.name, type: m.type, attack: m.category !== CATEGORY_STATUS })),
-      types: typesOf(p),
+      types: typesOf(p), tera: p.getTeraType?.(),
     }));
     run.wave = Math.max(run.wave, wave);
     run.money = scene.money;
@@ -221,6 +221,12 @@ export function createRecorder(getScene, store, runs = []) {
     const entry = waveOf(wave);
     readFaints(scene, wave);
     if (phaseName === "CommandPhase" || phaseName === "SelectModifierPhase") readSilentFaints(scene, wave);
+
+    const tera = !entry.tera && scene.getPlayerParty().find(p => p.isTerastallized);
+    if (tera) {
+      entry.tera = { name: tera.getNameToRender(), type: tera.getTeraType() };
+      dirty = true;
+    }
 
     if (phaseName === "CommandPhase") {
       if (run.result === "loss") {

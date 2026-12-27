@@ -5,6 +5,7 @@
  * 가감은 현재 모드·웨이브·파티 상태(부상, 보유 도구, 쓸 수 있는 포켓몬)를 반영한다.
  * 게임 값을 읽기만 한다.
  */
+import { FINAL_BOSS_WAVE, FINAL_LEVEL_CAP, LAST_TERA_FROM, shardGain } from "./boss.js";
 import { rankFusions, readMember, scoreMember } from "./fusion.js";
 import { endlessMode, nextDanger } from "./guide.js";
 import { planMove } from "./moves.js";
@@ -150,6 +151,15 @@ function rateMoves(plans, carry, result, named = false) {
   return { ...result(Math.min(cap, floor + swap.gain * rise), `${label}공격 범위와 위력 ${Math.round(swap.gain * 100)}% 상승`, who), swap };
 }
 
+/** 테라피스. 클래식 후반에는 최종 보스의 다이맥스포(드래곤)를 받아낼 테라 타입인지를 본다. */
+function rateShard(type, { carry, wave, teraUsed }, usable, result) {
+  if (wave >= LAST_TERA_FROM && teraUsed) return result(5, "최종 보스까지 쓸 테라스탈을 이미 사용함", null);
+  const [best] = usable.map(p => ({ p, gain: shardGain(p, type.teraType) })).sort((a, b) => b.gain - a.gain || (b.p === carry) - (a.p === carry));
+  if (!best || best.gain <= 0) return result(24, "테라스탈 타입 변경");
+  const who = usable.includes(carry) && shardGain(carry, type.teraType) > 0 ? carry : best.p;
+  return result((who === carry ? 50 : 36) + shardGain(who, type.teraType) * 34, `최종 보스의 다이맥스포(드래곤)를 ${type.teraType === 17 ? "무효로" : "반감해"} 받을 수 있음`, who);
+}
+
 /** 도구 하나를 평가한다. { score: 0~100, reason, target } */
 export function rate(type, ctx) {
   const { party, carry, endless, wave, danger, stackOf } = ctx;
@@ -188,6 +198,11 @@ export function rate(type, ctx) {
 
   // ----- 경험치·돈 -----
   const early = Math.max(0, 1 - wave / (endless ? 700 : 150));
+  // 클래식 최종 보스의 다이맥스포는 레벨 상한을 넘은 상대에게 더 강해진다.
+  if (!endless && wave >= LAST_TERA_FROM && (id === "RARE_CANDY" || id === "RARER_CANDY") && party.some(p => p.level >= FINAL_LEVEL_CAP)) {
+    return result(8, `레벨 ${FINAL_LEVEL_CAP}을 넘으면 최종 보스의 다이맥스포가 더 아파짐`, null);
+  }
+  if (id === "TERA_SHARD" && usable && !endless && wave >= 100) return rateShard(type, ctx, usable, result);
   if (id === "EXP_SHARE") return result(52 + 32 * early, "안 싸운 포켓몬도 경험치 획득");
   if (id === "EXP_CHARM") return result(34 + 36 * early, "경험치 25% 증가");
   if (id === "SUPER_EXP_CHARM") return result(38 + 44 * early, "경험치 60% 증가");
@@ -208,6 +223,7 @@ export function rate(type, ctx) {
 
   // ----- 포획 -----
   if (id in BALL) {
+    if (!endless && wave >= 190 && party.length >= 6) return result(BALL[id] * 0.15, "이번 런에서 쓸 일이 거의 없음");
     const room = party.length < 6 ? 14 : 0;
     if (!endless && !room && wave >= 100) return result(BALL[id] * 0.6, "파티가 가득 차 쓸 일이 적음");
     return result(BALL[id] + room + (endless && id === "MASTER_BALL" ? 14 : 0), room ? "파티에 빈자리가 있음" : "포획용");
@@ -247,6 +263,10 @@ export function rate(type, ctx) {
     const left = ctx.boostLeft?.(id, type.stat) ?? 0;
     if (left >= Math.min(ahead, 4)) return result(12, `같은 효과가 ${left}배틀 남아 있음`);
     if (ahead > 5) return result(26, "5배틀만 지속");
+    if (!endless && danger.wave === FINAL_BOSS_WAVE) {
+      if (type.stat === STAT.SPDEF) return result(66, "5배틀 지속, 최종 보스의 다이맥스포는 특수 공격");
+      if (type.stat === STAT.DEF) return result(24, "최종 보스의 주력 기술은 특수 공격이라 효과가 적음");
+    }
     const worth = id === "DIRE_HIT" ? 64 : { [main]: 70, [STAT.SPD]: 60, [STAT_ACC]: 52 }[type.stat] ?? 50;
     return result(worth, `5배틀 지속, ${danger.wave}웨이브 대비`);
   }
@@ -365,6 +385,7 @@ export function makeContext(scene) {
     carry: findCarry(party),
     endless: endlessMode(scene.gameMode),
     danger: nextDanger(scene.gameMode, wave),
+    teraUsed: scene.arena?.playerTerasUsed > 0,
     wallet: scene.money,
     money: multiplier => scene.getWaveMoneyAmount(multiplier),
     boostLeft: (id, stat) => scene.modifiers.find(m => m.type?.id === id && m.stat === stat)?.getBattleCount?.() ?? 0,

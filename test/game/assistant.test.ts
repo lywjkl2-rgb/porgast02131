@@ -20,6 +20,7 @@ import { getNatureStatMultiplier } from "#data/nature";
 import { Stat } from "#enums/stat";
 import { PokemonMove } from "#data/moves/pokemon-move";
 import { moveStrength, planMove } from "./src/moves.js";
+import { cannonLevelBoost, DRAGON, finalPrep, FINAL_LEVEL_CAP } from "./src/boss.js";
 import { createRecorder } from "./src/history.js";
 import { adviseShop, makeContext, planPurchases, rate, usableBy } from "./src/shop.js";
 import { effectiveness } from "./src/types.js";
@@ -225,6 +226,42 @@ describe("포켓로그 어시스턴트", () => {
     const holder = { value: 0 };
     applyAbAttrs("RunSuccessAbAttr", { pokemon: game.scene.getPlayerPokemon(), chance: holder });
     expect(holder.value).toBeGreaterThanOrEqual(100);
+  });
+
+  it("최종 보스 준비: 다이맥스포 배율과 테라스탈 횟수가 게임과 같다", async () => {
+    const { allMoves } = await import("#data/data-lists");
+    const { PokemonType } = await import("#enums/pokemon-type");
+    game.override.moveset([MoveId.SPLASH]).startingLevel(201);
+    await game.classicMode.startBattle(SpeciesId.MIRAIDON, SpeciesId.SEAKING);
+    game.scene.currentBattle.waveIndex = 196;
+    expect(game.scene.getMaxExpLevel()).toBe(FINAL_LEVEL_CAP);
+    const cannon = allMoves[MoveId.DYNAMAX_CANNON];
+    expect(cannon.type).toBe(DRAGON);
+    const [attr] = cannon.getAttrs("MovePowerMultiplierAttr");
+    const mon = game.scene.getPlayerPokemon();
+    const power = { value: 100 };
+    attr.apply(game.scene.getEnemyPokemon(), mon, cannon, [power]);
+    expect(power.value).toBeCloseTo(100 * cannonLevelBoost(201));
+
+    const { modifierTypes: types } = await import("#data/data-lists");
+    const shard = types.TERA_SHARD().generateType?.([], [PokemonType.FAIRY]) ?? types.TERA_SHARD();
+    expect(shard.teraType).toBe(PokemonType.FAIRY);
+    expect(rate(Object.assign(shard, { id: "TERA_SHARD" }), makeContext(game.scene)).score).toBeGreaterThan(70);
+    shard.newModifier(mon).apply(mon);
+    expect(finalPrep(game.scene).members[0]).toMatchObject({ tera: PokemonType.FAIRY, plain: 2, withTera: 0 });
+    expect(mon.getAttackTypeEffectiveness(DRAGON)).toBe(2);
+
+    const recorder = createRecorder(() => game.scene, null, []);
+    game.move.selectWithTera(MoveId.SPLASH);
+    await game.toNextTurn();
+    recorder.tick();
+    expect(mon.getAttackTypeEffectiveness(DRAGON)).toBe(0);
+    expect(finalPrep(game.scene).teraUsed).toBe(true);
+    expect(recorder.current.waves[196].tera.type).toBe(PokemonType.FAIRY);
+    game.scene.arena.playerTerasUsed = 1;
+    const heal = game.scene.phaseManager.create("PartyHealPhase", false);
+    heal.start();
+    expect(game.scene.arena.playerTerasUsed).toBe(0);
   });
 
   it("적 토큰 배율을 읽는다", async () => {

@@ -131,6 +131,25 @@ try {
   await panel.getByText("라이벌 6").waitFor();
   await page.getByRole("tab", { name: "상점" }).click();
 
+  // 클래식 막바지에는 최종 보스 준비를 보여 준다. 화면만 확인하고 되돌린다.
+  // 가짜 웨이브가 플레이 기록에 섞이지 않도록 그동안 현재 페이즈를 숨긴다(기록기는 페이즈가 없으면 쉰다).
+  await page.evaluate(() => {
+    const { gameMode, currentBattle, phaseManager } = window.__scene;
+    const { isClassic, isEndless } = gameMode;
+    phaseManager.getCurrentPhase = () => undefined;
+    Object.assign(gameMode, { isClassic: true, isEndless: false });
+    currentBattle.waveIndex = 195;
+    window.__restore = () => {
+      Object.assign(gameMode, { isClassic, isEndless });
+      currentBattle.waveIndex = 1;
+      delete phaseManager.getCurrentPhase;
+    };
+  });
+  await panel.getByText("테라스탈 1회 남음.").waitFor({ timeout: 5000 });
+  await shot("final-prep");
+  await page.evaluate(() => window.__restore());
+  await panel.getByText("최종 보스 준비").waitFor({ state: "detached", timeout: 5000 });
+
   // 이긴 뒤 보상 화면: 부상과 기절을 만들어 두고 추천을 확인한다.
   await page.evaluate(() => {
     const scene = window.__scene;
