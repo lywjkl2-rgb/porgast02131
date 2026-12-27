@@ -52,7 +52,7 @@ function shopView(scene) {
     ${data.plan.map(p => `<div class="line"><b>${esc(p.name)}</b>${to(p.target)} <span class="muted">${esc(p.reason)}</span><span class="end">${won(p.cost)}</span></div>`).join("")
       || `<p>지금 꼭 살 것은 없습니다. 돈을 아끼세요.</p>`}
     ${data.plan.length ? `<p class="warn">보상을 고르면 상점이 닫힙니다. 유료 물건을 먼저 사세요.</p>` : ""}
-    <p class="muted">에이스는 레벨이 가장 높은 ${esc(data.carry)} 기준입니다. 점수는 공략의 우선순위에 웨이브와 파티 상태를 더한 참고값입니다.</p>`;
+    <p class="muted">에이스는 레벨과 능력치가 가장 높은 ${esc(data.carry)} 기준입니다. 점수는 공략의 우선순위에 웨이브와 파티 상태를 더한 참고값입니다.</p>`;
 }
 
 // ---------- 공략 ----------
@@ -188,7 +188,8 @@ function waveRow([wave, e]) {
   const picked = e.shop?.picked;
   return `<div class="row"><div class="line"><b>${wave}</b> ${esc(e.trainer ?? (e.event ? "이벤트" : e.foes.join(", ") || "-"))}
       <span class="end muted">${e.turns ? `${e.turns}턴` : ""}</span></div>
-    ${e.faints.map(f => `<div class="warn">${esc(f.name)} 쓰러짐${f.foe ? ` · ${esc(f.foe)}${f.move ? `의 ${esc(f.move)}` : ""}` : ""}</div>`).join("")}
+    ${e.faints.map(f => `<div class="warn">${esc(f.name)} 쓰러짐${f.foe ? ` · ${esc(f.foe)}${f.move ? `의 ${esc(f.move)}` : ""}` : f.ally ? ` · 아군 ${esc(f.ally)}의 공격` : f.event ? " · 이벤트" : ""}</div>`).join("")}
+    ${e.paid ? `<div class="muted">이벤트에서 ${won(e.paid)} 사용</div>` : ""}
     ${e.shop?.options.length && !picked ? `<div class="muted">보상을 고르지 않음</div>` : ""}
     ${picked ? `<div class="muted">보상 ${esc(picked.name)}${e.shop.rerolls ? ` · 리롤 ${e.shop.rerolls}번` : ""}</div>` : ""}
     ${e.shop?.fusion ? `<div class="muted">융합 ${esc(e.shop.fusion.base)} ← ${esc(e.shop.fusion.material)} ${badges(e.shop.fusion.after)}</div>` : ""}

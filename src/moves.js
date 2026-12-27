@@ -16,9 +16,18 @@ const SLOTS = 4;
 const VARIABLE_POWER = 65;
 /** 변화 기술을 빼려면 화력이 이만큼은 더 늘어야 한다. */
 const STATUS_KEEP = 0.25;
+/** 자기 공격 능력치를 깎는 기술은 연달아 쓰기 어렵다. */
+const SELF_DROP = { 1: 0.8, 2: 0.6 };
 const WORTH = 0.04;
 
 const has = (move, attr) => Boolean(move.hasAttr?.(attr));
+
+/** 기술을 쓸 때마다 자기 주력 공격이 몇 단계 떨어지는가 */
+function selfDrop(move) {
+  const stat = move.category === PHYSICAL ? STAT_ATK : STAT_SPATK;
+  const drops = (move.attrs ?? []).filter(a => a.selfTarget && a.stages < 0 && a.stats?.includes(stat)).map(a => -a.stages);
+  return Math.min(2, Math.max(0, ...drops));
+}
 
 /** 이 포켓몬이 쓸 때의 기술 세기. 상대 타입은 빼고 본다. */
 export function moveStrength(p, move) {
@@ -26,8 +35,9 @@ export function moveStrength(p, move) {
   const fixed = has(move, "FixedDamageAttr");
   let power = move.power > 1 ? move.power : VARIABLE_POWER;
   if (has(move, "MultiHitAttr")) power *= 3;
-  if (has(move, "RechargeAttr") || move.isChargingMove?.()) power *= 0.5;
+  if (has(move, "RechargeAttr") || has(move, "DelayedAttackAttr") || move.isChargingMove?.()) power *= 0.5;
   if (has(move, "SacrificialAttr") || has(move, "SacrificialAttrOnHit")) power *= 0.2;
+  power *= SELF_DROP[selfDrop(move)] ?? 1;
   if (move.accuracy > 0) power *= move.accuracy / 100;
   if (fixed) return power;
   const [atk, spa] = [p.getStat(STAT_ATK), p.getStat(STAT_SPATK)];

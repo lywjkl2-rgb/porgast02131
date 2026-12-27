@@ -16,6 +16,8 @@ import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { readTokens, tokenMultipliers } from "./src/endless.js";
 import { fuse, readMember } from "./src/fusion.js";
 import { CLASSIC_WAVES } from "./src/guide.js";
+import { getNatureStatMultiplier } from "#data/nature";
+import { Stat } from "#enums/stat";
 import { PokemonMove } from "#data/moves/pokemon-move";
 import { moveStrength, planMove } from "./src/moves.js";
 import { createRecorder } from "./src/history.js";
@@ -171,6 +173,28 @@ describe("포켓로그 어시스턴트", () => {
     expect(rated.swap.move.name).toBeTruthy();
     expect(rated.swap.forget.id).toBe(MoveId.THUNDER_SHOCK);
     expect(snap()).toBe(before);
+  });
+
+  it("성격표가 게임과 같고, 클리어한 파티에 부작용 큰 기술을 권하지 않는다", async () => {
+    const order = [Stat.ATK, Stat.DEF, Stat.SPD, Stat.SPATK, Stat.SPDEF];
+    for (let n = 0; n < 25; n++) {
+      const up = order.filter(s => getNatureStatMultiplier(n, s) > 1);
+      const down = order.filter(s => getNatureStatMultiplier(n, s) < 1);
+      expect([up, down]).toEqual(n % 6 === 0 ? [[], []] : [[order[Math.floor(n / 5)]], [order[n % 5]]]);
+    }
+    await game.classicMode.startBattle(SpeciesId.MIRAIDON, SpeciesId.OBSTAGOON);
+    const [ace] = game.scene.getPlayerParty();
+    ace.moveset = [MoveId.SURF, MoveId.SPACIAL_REND, MoveId.ELECTRO_DRIFT, MoveId.THUNDER_CAGE].map(id => new PokemonMove(id));
+    const ctx = makeContext(game.scene);
+    expect(ctx.carry).toBe(ace);
+    expect(planMove(ace, ctx.move(MoveId.OVERHEAT)).learn).toBe(false);
+    expect(ctx.learnable(ace).some(m => m.isUnimplemented)).toBe(false);
+    // 강화 도구의 남은 배틀 수
+    const x = modifierTypes.TEMP_STAT_STAGE_BOOSTER().generateType([], [Stat.SPATK]);
+    x.id = "TEMP_STAT_STAGE_BOOSTER";
+    game.scene.addModifier(x.newModifier());
+    expect(makeContext(game.scene).boostLeft("TEMP_STAT_STAGE_BOOSTER", Stat.SPATK)).toBe(5);
+    expect(rate(x, { ...makeContext(game.scene), wave: 162, danger: { wave: 164 } }).score).toBeLessThan(20);
   });
 
   it("보상으로 융합하면 전후 타입을 기록한다", async () => {

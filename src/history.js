@@ -64,6 +64,8 @@ function describeFaint(scene, pokemon) {
   const hit = pokemon.turnData?.attacksReceived?.[0];
   const faint = { name: pokemon.getNameToRender(), level: pokemon.level };
   const source = hit && scene.getEnemyParty().find(e => e.id === hit.sourceId);
+  const ally = !source && hit && scene.getPlayerParty().find(p => p.id === hit.sourceId);
+  if (ally) faint.ally = ally.getNameToRender();
   if (source) {
     faint.foe = source.getNameToRender();
     faint.foeLevel = source.level;
@@ -77,6 +79,7 @@ export function createRecorder(getScene, store, runs = []) {
   let run = null;
   let battle = null;
   let faintsSeen = 0;
+  let recorded = new Set();
   let shopPhase = null;
   let overPhase = null;
   let dirty = false;
@@ -106,6 +109,17 @@ export function createRecorder(getScene, store, runs = []) {
     const history = scene.currentBattle.playerFaintsHistory ?? [];
     for (; faintsSeen < history.length; faintsSeen++) {
       waveOf(wave).faints.push(describeFaint(scene, history[faintsSeen].pokemon));
+      recorded.add(history[faintsSeen].pokemon.id);
+      dirty = true;
+    }
+  }
+
+  /** 이벤트 중에는 전투 기록을 남기지 않고 쓰러뜨리기도 한다(상자 함정 등). 화면이 안정됐을 때 파티를 대조한다. */
+  function readSilentFaints(scene, wave) {
+    for (const p of scene.getPlayerParty()) {
+      if (p.hp > 0 || recorded.has(p.id)) continue;
+      recorded.add(p.id);
+      waveOf(wave).faints.push({ name: p.getNameToRender(), level: p.level, event: Boolean(waveOf(wave).event) });
       dirty = true;
     }
   }
@@ -195,15 +209,18 @@ export function createRecorder(getScene, store, runs = []) {
       battle = current;
       // 어시스턴트를 켜기 전에 쓰러진 것도 이 전투의 기록으로 읽는다. 새로 시작한 웨이브는 비운다.
       faintsSeen = 0;
+      recorded = new Set(scene.getPlayerParty().filter(p => p.hp <= 0).map(p => p.id));
       const entry = waveOf(wave);
       entry.faints = [];
       // 전투 없이 끝나는 이벤트도 있으므로 웨이브가 시작될 때 적는다.
       entry.trainer = current.battleType === BATTLE_TRAINER ? current.trainer?.getName(0, true) : undefined;
+      if (phaseName === "MysteryEncounterPhase") entry.before = scene.money;
       entry.event = current.battleType !== BATTLE_WILD && current.battleType !== BATTLE_TRAINER;
       dirty = true;
     }
     const entry = waveOf(wave);
     readFaints(scene, wave);
+    if (phaseName === "CommandPhase" || phaseName === "SelectModifierPhase") readSilentFaints(scene, wave);
 
     if (phaseName === "CommandPhase") {
       if (run.result === "loss") {
@@ -230,6 +247,8 @@ export function createRecorder(getScene, store, runs = []) {
 
     if (phaseName === "SelectModifierPhase" && phase !== shopPhase && phase.typeOptions) {
       shopPhase = phase;
+      if (entry.before > scene.money) entry.paid = entry.before - scene.money;
+      delete entry.before;
       watchShop(scene, phase, entry);
       const advice = adviseShop(scene);
       if (advice) noteShop(entry.shop, scene, advice);

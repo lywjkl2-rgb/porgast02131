@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { CLASSIC, CLASSIC_WAVES, currentStage, ENDLESS, nextDanger } from "../src/guide.js";
 import { createRecorder, matchRun, prune } from "../src/history.js";
-import { review, shopStats } from "../src/review.js";
-import { combine, planPurchases, rate, rateSplicer, rerollAdvice } from "../src/shop.js";
+import { josa, review, shopStats } from "../src/review.js";
+import { combine, findCarry, natureValue, planPurchases, rate, rateSplicer, rerollAdvice } from "../src/shop.js";
 import { planMove } from "../src/moves.js";
 import { milestones, tokensAt } from "../src/endless.js";
 import { analyzeTeam, bestPairing, fuse, fuseTypes, rankFusions, splicerPlan } from "../src/fusion.js";
@@ -254,7 +254,7 @@ test("융합 직후 4배 약점으로 진 런: 원인을 짚는다", () => {
     losses: [{ wave: 112, foes: ["트리토돈"], faints, left: [{ name: "트리토돈", level: 95, types: [10, 4] }] }],
   });
   const text = texts(review(run));
-  assert.match(text, /에이스\(전기\/강철\)은 땅 타입에 4배 약점/);
+  assert.match(text, /에이스\(전기\/강철\): 땅 타입에 4배 약점/);
   assert.match(text, /111웨이브에서 융합하고 1웨이브 뒤.*땅 4배 약점도 새로/);
   assert.match(text, /에이스 에이스.*가장 먼저/);
   assert.match(text, /트리토돈 한 마리에게 2마리/);
@@ -306,4 +306,92 @@ test("새 기술: 겹치거나 약한 기술을 잊고, 변화 기술은 남긴�
   const tm = move => rate({ id: "TM_GREAT", moveId: 1, selectFilter: () => null }, context([ace], { move: () => move }));
   assert.equal(tm(m("대지의힘", 4, 90)).swap.forget, shock);
   assert(tm(m("대지의힘", 4, 90)).score > tm(m("차지빔", 12, 50)).score);
+});
+
+test("에이스는 레벨이 비슷하면 능력치로 정해 순서에 흔들리지 않는다", () => {
+  const ace = { ...fighter("에이스", { level: 97 }), getStat: () => 300 };
+  const other = fighter("둘", { level: 99 });
+  assert.equal(findCarry([other, ace]), ace);
+  assert.equal(findCarry([ace, other]), ace);
+  assert.equal(findCarry([{ ...ace, level: 60 }, other]), other);
+});
+
+test("클리어 기록에서 드러난 점수 문제", () => {
+  const ace = fighter("에이스");
+  const bench = fighter("둘", { level: 40 });
+  const six = [ace, bench, ...Array(4).fill(fighter("셋", { level: 40 }))];
+  const score = (type, over, party = [ace, bench]) => rate(type, context(party, over)).score;
+  const boost = stat => ({ id: "TEMP_STAT_STAGE_BOOSTER", stat });
+  const near = { wave: 162, danger: { wave: 164 } };
+  // 이미 걸려 있는 강화 도구는 다시 권하지 않는다
+  assert(score(boost(3), near) >= 70);
+  assert(score(boost(3), { ...near, boostLeft: () => 4 }) < 20);
+  assert(score(boost(3), { ...near, boostLeft: () => 1 }) >= 70);
+  // 명중률은 빗나가는 기술이 있을 때만, 방어는 공격보다 낮게
+  assert(score(boost(6), near) < 20);
+  assert(score(boost(2), near) < score(boost(3), near));
+  // 돈이 넉넉하거나 막바지면 돈의 가치가 떨어진다
+  const gold = { id: "BIG_NUGGET" };
+  assert(score(gold, { wave: 100, wallet: 5000 }) < score(gold, { wave: 100, wallet: 500 }));
+  assert(score(gold, { wave: 195, wallet: 500 }) < 20);
+  assert.equal(score(gold, { wave: 195, wallet: 500, endless: true }), 50);
+  assert(score({ id: "ROGUE_BALL" }, { wave: 150 }, six) < 40);
+  assert(score({ id: "ROGUE_BALL" }, { wave: 150 }) > 50);
+  // 에이스가 열매를 많이 들었으면 다른 멤버에게
+  const berry = rate({ id: "BERRY", selectFilter: () => null }, context([ace, bench], { berriesOf: p => (p === ace ? 9 : 0) }));
+  assert.deepEqual([berry.target, berry.score], ["둘", 32]);
+  // 성격: 고집(3)은 물리, 조심(15)은 특수에 맞고 노력(0)은 변화가 없다
+  assert(natureValue(15, 3) > 0 && natureValue(3, 3) < 0 && natureValue(3, 1) > 0);
+  assert.equal(natureValue(0, 3), 0);
+  const natured = nature => ({ ...ace, getNature: () => nature });
+  const mint = (nature, now) => score({ id: "MINT", nature, selectFilter: () => null }, {}, [natured(now)]);
+  assert(mint(15, 0) > 50 && mint(8, 0) < 10);
+  const dew = nature => score({ id: "SOUL_DEW", selectFilter: () => null }, {}, [natured(nature)]);
+  assert(dew(15) === 64 && dew(0) < 10);
+  // 막바지에는 돈을 아끼지 않는다
+  assert.equal(rerollAdvice(55, 300, 1000, true).reroll, true);
+  assert.equal(rerollAdvice(55, 300, 1000).reroll, false);
+});
+
+test("쓸 때마다 특공이 떨어지는 기술은 낮게 본다", () => {
+  const m = (id, type, power, attrs = []) => ({ id, name: id, type, power, category: 1, accuracy: 100, attrs });
+  const ace = { ...fighter("에이스"), getMoveset: () => [["a", 12, 90], ["b", 15, 90], ["c", 10, 90], ["d", 12, 120]].map(x => ({ getMove: () => m(...x) })) };
+  const drop = [{ selfTarget: true, stages: -2, stats: [3] }];
+  assert(planMove(ace, m("오버히트", 9, 130)).gain > planMove(ace, m("오버히트", 9, 130, drop)).gain);
+  assert.equal(planMove(ace, m("오버히트", 9, 117, drop)).learn, false);
+});
+
+test("클리어한 런의 피드백은 위험했던 전투와 돈을 짚는다", () => {
+  const down = name => ({ name, foe: "더스트나", move: "더스트슈트", type: 3 });
+  const waves = Object.fromEntries(Array.from({ length: 200 }, (_, i) => [i + 1, { faints: [], foes: ["상대"], turns: 1, shop: { advised: i < 40, rerolls: 0, money: 1000 * i, bought: [], options: [], picked: null } }]));
+  waves[127].faints = [down("미라이돈"), down("맘박쥐"), down("직구리")];
+  waves[81].turns = 11;
+  const text = texts(review(makeRun({ result: "win", wave: 200, waves })));
+  assert.match(text, /127웨이브의 더스트나입니다. 3마리\(미라이돈·맘박쥐·직구리\)/);
+  assert.match(text, /81웨이브 상대에게 11턴/);
+  assert.match(text, /40번에서 리롤하지/);
+  assert.doesNotMatch(text, /121~130/);
+  assert.deepEqual([josa("모르페코", "이", "가"), josa("맘박쥐", "으로", "로"), josa("구슬", "으로", "로"), josa("딥상어동", "이", "가")], ["모르페코가", "맘박쥐로", "구슬로", "딥상어동이"]);
+});
+
+test("기록기: 전투 기록 없이 쓰러진 것도 한 번만 적는다", () => {
+  const mon = (label, id) => ({ ...fighter(label), id, turnData: { attacksReceived: [] } });
+  const [ace, old] = [mon("에이스", 1), mon("먼저", 2)];
+  old.hp = 0;
+  let phase = { phaseName: "MysteryEncounterPhase" };
+  const scene = {
+    seed: "s", money: 1000, modifiers: [], gameMode: { modeId: 0, isClassic: true, getName: () => "클래식" },
+    currentBattle: { waveIndex: 65, turn: 0, battleType: 3, playerFaintsHistory: [] }, phaseManager: { getCurrentPhase: () => phase },
+    getPlayerParty: () => [ace, old], getEnemyParty: () => [], getEnemyField: () => [], getWaveMoneyAmount: () => 100, ui: { handlers: [] },
+  };
+  const recorder = createRecorder(() => scene, null, []);
+  recorder.tick();
+  ace.hp = 0;
+  scene.money = 400;
+  phase = { phaseName: "SelectModifierPhase", typeOptions: [], applyModifier() {} };
+  recorder.tick();
+  recorder.tick();
+  const entry = recorder.current.waves[65];
+  assert.deepEqual(entry.faints, [{ name: "에이스", level: 50, event: true }]);
+  assert.equal(entry.paid, 600);
 });

@@ -12,7 +12,7 @@ import { TYPE_NAMES } from "./types.js";
 
 const UI_MODIFIER_SELECT = 6;
 const STAT = { HP: 0, ATK: 1, DEF: 2, SPATK: 3, SPDEF: 4, SPD: 5 };
-const CATEGORY_PHYSICAL = 0;
+const STAT_ACC = 6;
 const CATEGORY_STATUS = 2;
 
 /** [최소 회복량, 최대 HP 대비 비율]. 게임의 PokemonHpRestoreModifierType 인자와 같다. */
@@ -77,10 +77,24 @@ const ratio = p => p.hp / p.getMaxHp();
 const name = p => p.getNameToRender();
 const attacks = p => p.getMoveset(true).map(m => m.getMove()).filter(m => m.category !== CATEGORY_STATUS);
 
-/** 에이스: 레벨이 가장 높은 포켓몬. 같으면 파티 순서가 앞선 쪽 */
+/**
+ * 에이스: 레벨이 최고 레벨의 95% 이상인 포켓몬 중 능력치 합이 가장 높은 쪽. 같으면 파티 순서.
+ * 레벨 상한에 걸리면 모두 비슷해지므로, 레벨이나 순서만 보면 에이스가 수시로 바뀐다.
+ */
 export function findCarry(party) {
-  return party.reduce((best, p) => (!best || p.level > best.level ? p : best), null);
+  const top = Math.max(...party.map(p => p.level));
+  const total = p => Object.values(STAT).reduce((sum, s) => sum + p.getStat(s), 0);
+  return party.filter(p => p.level >= top * 0.95).reduce((best, p) => (!best || total(p) > total(best) ? p : best), null);
 }
+
+/** 성격 번호는 5×5 표다: 몫이 오르는 능력치, 나머지가 내리는 능력치. 같으면 변화가 없다. */
+const NATURE_STATS = [STAT.ATK, STAT.DEF, STAT.SPD, STAT.SPATK, STAT.SPDEF];
+const isNeutral = p => p.getNature?.() % 6 === 0;
+export function natureValue(nature, main) {
+  const worth = s => (s === main ? 2 : s === STAT.SPD ? 1.6 : s === STAT.ATK || s === STAT.SPATK ? 0 : 0.8);
+  return worth(NATURE_STATS[Math.floor(nature / 5)]) - worth(NATURE_STATS[nature % 5]);
+}
+const mainAttack = p => (p.getStat(STAT.ATK) >= p.getStat(STAT.SPATK) ? STAT.ATK : STAT.SPATK);
 
 /** 보상이 가진 selectFilter로 실제로 쓸 수 있는 포켓몬을 고른다. 대상이 필요 없는 도구면 null */
 export function usableBy(type, party) {
@@ -130,7 +144,7 @@ function rateMoves(plans, carry, result, named = false) {
   if (!best) return result(10, "배울 만한 기술이 없음", null);
   const [who, swap] = best;
   const label = named ? `${swap.move.name}: ` : "";
-  if (swap.status) return { ...result(34, `${label}변화 기술`, who), swap };
+  if (swap.status) return { ...result(22, `${label}변화 기술, 필요할 때만`, who), swap };
   if (!swap.learn || swap.gain < 0.04) return result(20, "지금 기술보다 나은 점이 적음", null);
   const [floor, cap, rise] = who === carry ? [46, 76, 250] : [34, 54, 150];
   return { ...result(Math.min(cap, floor + swap.gain * rise), `${label}공격 범위와 위력 ${Math.round(swap.gain * 100)}% 상승`, who), swap };
@@ -183,13 +197,19 @@ export function rate(type, ctx) {
   }
   if (id === "GOLDEN_PUNCH") return result(endless ? 86 : 26 + 50 * Math.max(0, 1 - wave / 180), "준 피해만큼 돈 획득");
   if (id in MONEY) {
+    const amount = `₽${ctx.money(MONEY[id]).toLocaleString("en-US")} 획득`;
+    const base = { NUGGET: 34, BIG_NUGGET: 50, RELIC_GOLD: 74 }[id];
+    // 클래식은 200웨이브에서 끝나므로 막바지에 번 돈은 쓸 곳이 거의 없다.
+    if (!endless && wave >= 190) return result(base * 0.3, `${amount}, 쓸 상점이 얼마 남지 않음`);
+    if (ctx.wallet >= ctx.money(12)) return result(base * 0.6, `${amount}, 돈은 이미 넉넉함`);
     const need = down.length || party.some(p => ratio(p) < 0.5) ? 10 : 0;
-    return result({ NUGGET: 34, BIG_NUGGET: 50, RELIC_GOLD: 74 }[id] + need, `₽${ctx.money(MONEY[id]).toLocaleString("en-US")} 획득`);
+    return result(base + need, amount);
   }
 
   // ----- 포획 -----
   if (id in BALL) {
     const room = party.length < 6 ? 14 : 0;
+    if (!endless && !room && wave >= 100) return result(BALL[id] * 0.6, "파티가 가득 차 쓸 일이 적음");
     return result(BALL[id] + room + (endless && id === "MASTER_BALL" ? 14 : 0), room ? "파티에 빈자리가 있음" : "포획용");
   }
 
@@ -211,7 +231,7 @@ export function rate(type, ctx) {
     return users.includes(carry) ? result(76, "에이스 공격 기술 위력 20% 증가", carry) : result(48, "공격 기술 위력 20% 증가", findCarry(users));
   }
   if (id === "BASE_STAT_BOOSTER") {
-    const main = carry.getStat(STAT.ATK) >= carry.getStat(STAT.SPATK) ? STAT.ATK : STAT.SPATK;
+    const main = mainAttack(carry);
     if (!forCarry) return result(26, "에이스는 이미 최대");
     if (type.stat === STAT.SPD) return result(endless ? 82 : 66, "에이스 스피드 영구 상승");
     if (type.stat === main) return result(endless ? 78 : 66, "에이스 주력 공격 영구 상승");
@@ -219,11 +239,16 @@ export function rate(type, ctx) {
     return result(type.stat === STAT.ATK || type.stat === STAT.SPATK ? 14 : 40, "에이스 주력 능력치가 아님");
   }
   if (id === "TEMP_STAT_STAGE_BOOSTER" || id === "DIRE_HIT") {
-    const soon = danger && danger.wave - wave <= 5;
-    const main = carry.getStat(STAT.ATK) >= carry.getStat(STAT.SPATK) ? STAT.ATK : STAT.SPATK;
-    const wrong = type.stat === (main === STAT.ATK ? STAT.SPATK : STAT.ATK);
-    if (wrong) return result(10, "에이스가 쓰지 않는 능력치");
-    return soon ? result(68, `5배틀 지속, ${danger.wave}웨이브 대비`) : result(26, "5배틀만 지속");
+    const ahead = danger ? danger.wave - wave : Infinity;
+    const main = mainAttack(carry);
+    if (type.stat === (main === STAT.ATK ? STAT.SPATK : STAT.ATK)) return result(10, "에이스가 쓰지 않는 능력치");
+    if (type.stat === STAT_ACC && !attacks(carry).some(m => m.accuracy > 0 && m.accuracy <= 90)) return result(8, "에이스 기술은 이미 잘 맞음");
+    // 같은 도구를 또 쓰면 남은 배틀 수만 5로 돌아간다.
+    const left = ctx.boostLeft?.(id, type.stat) ?? 0;
+    if (left >= Math.min(ahead, 4)) return result(12, `같은 효과가 ${left}배틀 남아 있음`);
+    if (ahead > 5) return result(26, "5배틀만 지속");
+    const worth = id === "DIRE_HIT" ? 64 : { [main]: 70, [STAT.SPD]: 60, [STAT_ACC]: 52 }[type.stat] ?? 50;
+    return result(worth, `5배틀 지속, ${danger.wave}웨이브 대비`);
   }
   if (id === "PP_UP" || id === "PP_MAX") return result((id === "PP_UP" ? 44 : 58) - (forCarry ? 0 : 20), "주력 기술 최대 PP 증가");
   if (id?.startsWith("TM_")) {
@@ -236,15 +261,32 @@ export function rate(type, ctx) {
   }
 
   if (id === "BERRY") {
-    const held = ctx.berriesOf?.(target) ?? 0;
-    return result(BASE.BERRY[endless ? 1 : 0] - held * 5, held ? `위급할 때 자동 발동 (이미 열매 ${held}개 보유)` : BASE.BERRY[2]);
+    // 에이스가 열매를 많이 들고 있으면 다른 멤버에게 준다.
+    const [best] = (usable ?? [carry]).map(p => {
+      const held = ctx.berriesOf?.(p) ?? 0;
+      return { p, held, score: BASE.BERRY[endless ? 1 : 0] - held * 5 - (p === carry ? 0 : 12) };
+    }).sort((a, b) => b.score - a.score);
+    return result(best.score, best.held ? `위급할 때 자동 발동 (이미 열매 ${best.held}개 보유)` : BASE.BERRY[2], best.p);
+  }
+
+  if (id === "MINT" && type.nature !== undefined && carry.getNature) {
+    if (!forCarry) return result(8, "에이스는 이미 이 성격");
+    const main = mainAttack(carry);
+    const gain = natureValue(type.nature, main) - natureValue(carry.getNature(), main);
+    if (gain <= 0) return result(6, "에이스의 지금 성격보다 나은 점이 없음", null);
+    return result((endless ? 58 : 42) + Math.min(gain, 3) * 6, "에이스에게 더 잘 맞는 성격");
+  }
+  if (id === "SOUL_DEW" && usable) {
+    const who = isNeutral(carry) || !usable.includes(carry) ? findCarry(usable.filter(p => !isNeutral(p))) : carry;
+    if (!who) return result(4, "성격 보정이 없는 포켓몬뿐이라 효과 없음", null);
+    return result(BASE.SOUL_DEW[endless ? 1 : 0] - (who === carry ? 0 : 24), BASE.SOUL_DEW[2], who);
   }
 
   const base = BASE[id];
   if (!base) return result(35, "평가 자료 없음");
   let score = base[endless ? 1 : 0];
   if (id === "WIDE_LENS" && attacks(carry).some(m => m.accuracy > 0 && m.accuracy <= 85)) score += 16;
-  if (id === "SHELL_BELL" || id === "LEFTOVERS" || id === "SOUL_DEW" || id === "SCOPE_LENS") score -= forCarry ? 0 : 18;
+  if (id === "SHELL_BELL" || id === "LEFTOVERS" || id === "SCOPE_LENS") score -= forCarry ? 0 : 18;
   return result(score, base[2]);
 }
 
@@ -295,10 +337,13 @@ export function combine(rewards, purchases, wallet) {
   return { rewards: sort([...rewards]), plan: kept, left: wallet - kept.reduce((sum, p) => sum + p.cost, 0) };
 }
 
-/** 리롤 판단. 좋은 후보가 없고 비용이 소지금에 비해 작을 때만 권한다. */
-export function rerollAdvice(best, cost, money) {
+/** 리롤 판단. 좋은 후보가 없고 비용이 소지금에 비해 작을 때만 권한다. closing: 클래식 막바지라 돈을 남길 이유가 없음 */
+export function rerollAdvice(best, cost, money, closing = false) {
   if (!(cost >= 0)) return null;
   if (cost > money) return { reroll: false, text: "리롤할 돈이 부족합니다." };
+  if (closing && best < 60 && cost <= money * 0.4) {
+    return { reroll: true, text: `클리어하면 돈은 쓸 곳이 없습니다. 부활 비용만 남기고 리롤(₽${cost.toLocaleString("en-US")})하세요.` };
+  }
   if (best < 50 && cost <= money * 0.1) return { reroll: true, text: `좋은 보상이 없고 돈은 넉넉합니다. 리롤(₽${cost.toLocaleString("en-US")})하세요.` };
   if (best < 50 && cost <= money * 0.25) return { reroll: true, text: `좋은 보상이 없습니다. 리롤(₽${cost.toLocaleString("en-US")})을 고려하세요.` };
   return { reroll: false, text: best < 50 ? "보상이 아쉽지만 리롤 비용이 소지금에 비해 큽니다." : "리롤하지 않아도 됩니다." };
@@ -316,12 +361,13 @@ export function makeContext(scene) {
     party,
     wave,
     move,
-    learnable: p => p.getLearnableLevelMoves().map(([, id]) => move(id)).filter(Boolean),
+    learnable: p => p.getLearnableLevelMoves().map(([, id]) => move(id)).filter(m => m && !m.isUnimplemented),
     carry: findCarry(party),
     endless: endlessMode(scene.gameMode),
     danger: nextDanger(scene.gameMode, wave),
     wallet: scene.money,
     money: multiplier => scene.getWaveMoneyAmount(multiplier),
+    boostLeft: (id, stat) => scene.modifiers.find(m => m.type?.id === id && m.stat === stat)?.getBattleCount?.() ?? 0,
     berriesOf: p => scene.modifiers.filter(m => m.type?.id === "BERRY" && m.pokemonId === p?.id).reduce((n, m) => n + m.getStackCount(), 0),
     stackOf: id => {
       const m = scene.modifiers.find(x => x.type?.id === id);
@@ -348,7 +394,7 @@ export function adviseShop(scene) {
     rewards,
     plan,
     carry: name(ctx.carry),
-    reroll: rerollAdvice(rewards[0]?.score ?? 0, handler?.rerollCost ?? -1, ctx.wallet),
+    reroll: rerollAdvice(rewards[0]?.score ?? 0, handler?.rerollCost ?? -1, ctx.wallet, !ctx.endless && scene.gameMode.isClassic && ctx.wave >= 190),
   };
 }
 

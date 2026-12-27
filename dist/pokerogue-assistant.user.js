@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         포켓로그 어시스턴트
 // @namespace    https://github.com/lywjkl2-rgb/porgast02131
-// @version      0.5.0
+// @version      0.6.0
 // @description  상점 추천, 공략, 융합 조합, 플레이 기록과 피드백을 보여주는 오버레이
 // @match        https://pokerogue.net/*
 // @run-at       document-start
@@ -382,15 +382,22 @@
   var SLOTS = 4;
   var VARIABLE_POWER = 65;
   var STATUS_KEEP = 0.25;
+  var SELF_DROP = { 1: 0.8, 2: 0.6 };
   var WORTH = 0.04;
   var has = (move, attr) => Boolean(move.hasAttr?.(attr));
+  function selfDrop(move) {
+    const stat = move.category === PHYSICAL ? STAT_ATK : STAT_SPATK;
+    const drops = (move.attrs ?? []).filter((a) => a.selfTarget && a.stages < 0 && a.stats?.includes(stat)).map((a) => -a.stages);
+    return Math.min(2, Math.max(0, ...drops));
+  }
   function moveStrength(p, move) {
     if (move.category === STATUS || has(move, "OneHitKOAttr")) return 0;
     const fixed = has(move, "FixedDamageAttr");
     let power = move.power > 1 ? move.power : VARIABLE_POWER;
     if (has(move, "MultiHitAttr")) power *= 3;
-    if (has(move, "RechargeAttr") || move.isChargingMove?.()) power *= 0.5;
+    if (has(move, "RechargeAttr") || has(move, "DelayedAttackAttr") || move.isChargingMove?.()) power *= 0.5;
     if (has(move, "SacrificialAttr") || has(move, "SacrificialAttrOnHit")) power *= 0.2;
+    power *= SELF_DROP[selfDrop(move)] ?? 1;
     if (move.accuracy > 0) power *= move.accuracy / 100;
     if (fixed) return power;
     const [atk, spa] = [p.getStat(STAT_ATK), p.getStat(STAT_SPATK)];
@@ -420,6 +427,7 @@
   // src/shop.js
   var UI_MODIFIER_SELECT = 6;
   var STAT = { HP: 0, ATK: 1, DEF: 2, SPATK: 3, SPDEF: 4, SPD: 5 };
+  var STAT_ACC = 6;
   var CATEGORY_STATUS = 2;
   var HEAL = { POTION: [20, 0.1], SUPER_POTION: [50, 0.25], HYPER_POTION: [200, 0.5], MAX_POTION: [0, 1], FULL_RESTORE: [0, 1] };
   var BASE = {
@@ -476,8 +484,17 @@
   var name = (p) => p.getNameToRender();
   var attacks = (p) => p.getMoveset(true).map((m) => m.getMove()).filter((m) => m.category !== CATEGORY_STATUS);
   function findCarry(party) {
-    return party.reduce((best, p) => !best || p.level > best.level ? p : best, null);
+    const top2 = Math.max(...party.map((p) => p.level));
+    const total = (p) => Object.values(STAT).reduce((sum, s) => sum + p.getStat(s), 0);
+    return party.filter((p) => p.level >= top2 * 0.95).reduce((best, p) => !best || total(p) > total(best) ? p : best, null);
   }
+  var NATURE_STATS = [STAT.ATK, STAT.DEF, STAT.SPD, STAT.SPATK, STAT.SPDEF];
+  var isNeutral = (p) => p.getNature?.() % 6 === 0;
+  function natureValue(nature, main) {
+    const worth = (s) => s === main ? 2 : s === STAT.SPD ? 1.6 : s === STAT.ATK || s === STAT.SPATK ? 0 : 0.8;
+    return worth(NATURE_STATS[Math.floor(nature / 5)]) - worth(NATURE_STATS[nature % 5]);
+  }
+  var mainAttack = (p) => p.getStat(STAT.ATK) >= p.getStat(STAT.SPATK) ? STAT.ATK : STAT.SPATK;
   function usableBy(type, party) {
     if (typeof type.selectFilter !== "function") return null;
     return party.filter((p) => {
@@ -516,7 +533,7 @@
     if (!best) return result(10, "배울 만한 기술이 없음", null);
     const [who, swap] = best;
     const label = named ? `${swap.move.name}: ` : "";
-    if (swap.status) return { ...result(34, `${label}변화 기술`, who), swap };
+    if (swap.status) return { ...result(22, `${label}변화 기술, 필요할 때만`, who), swap };
     if (!swap.learn || swap.gain < 0.04) return result(20, "지금 기술보다 나은 점이 적음", null);
     const [floor, cap, rise] = who === carry ? [46, 76, 250] : [34, 54, 150];
     return { ...result(Math.min(cap, floor + swap.gain * rise), `${label}공격 범위와 위력 ${Math.round(swap.gain * 100)}% 상승`, who), swap };
@@ -564,11 +581,16 @@
     }
     if (id === "GOLDEN_PUNCH") return result(endless ? 86 : 26 + 50 * Math.max(0, 1 - wave / 180), "준 피해만큼 돈 획득");
     if (id in MONEY) {
+      const amount = `₽${ctx.money(MONEY[id]).toLocaleString("en-US")} 획득`;
+      const base2 = { NUGGET: 34, BIG_NUGGET: 50, RELIC_GOLD: 74 }[id];
+      if (!endless && wave >= 190) return result(base2 * 0.3, `${amount}, 쓸 상점이 얼마 남지 않음`);
+      if (ctx.wallet >= ctx.money(12)) return result(base2 * 0.6, `${amount}, 돈은 이미 넉넉함`);
       const need = down.length || party.some((p) => ratio(p) < 0.5) ? 10 : 0;
-      return result({ NUGGET: 34, BIG_NUGGET: 50, RELIC_GOLD: 74 }[id] + need, `₽${ctx.money(MONEY[id]).toLocaleString("en-US")} 획득`);
+      return result(base2 + need, amount);
     }
     if (id in BALL) {
       const room = party.length < 6 ? 14 : 0;
+      if (!endless && !room && wave >= 100) return result(BALL[id] * 0.6, "파티가 가득 차 쓸 일이 적음");
       return result(BALL[id] + room + (endless && id === "MASTER_BALL" ? 14 : 0), room ? "파티에 빈자리가 있음" : "포획용");
     }
     if (id === "EVOLUTION_ITEM" || id === "RARE_EVOLUTION_ITEM") return result(forCarry ? 94 : 82, "바로 진화 가능");
@@ -588,7 +610,7 @@
       return users.includes(carry) ? result(76, "에이스 공격 기술 위력 20% 증가", carry) : result(48, "공격 기술 위력 20% 증가", findCarry(users));
     }
     if (id === "BASE_STAT_BOOSTER") {
-      const main = carry.getStat(STAT.ATK) >= carry.getStat(STAT.SPATK) ? STAT.ATK : STAT.SPATK;
+      const main = mainAttack(carry);
       if (!forCarry) return result(26, "에이스는 이미 최대");
       if (type.stat === STAT.SPD) return result(endless ? 82 : 66, "에이스 스피드 영구 상승");
       if (type.stat === main) return result(endless ? 78 : 66, "에이스 주력 공격 영구 상승");
@@ -596,11 +618,15 @@
       return result(type.stat === STAT.ATK || type.stat === STAT.SPATK ? 14 : 40, "에이스 주력 능력치가 아님");
     }
     if (id === "TEMP_STAT_STAGE_BOOSTER" || id === "DIRE_HIT") {
-      const soon = danger && danger.wave - wave <= 5;
-      const main = carry.getStat(STAT.ATK) >= carry.getStat(STAT.SPATK) ? STAT.ATK : STAT.SPATK;
-      const wrong = type.stat === (main === STAT.ATK ? STAT.SPATK : STAT.ATK);
-      if (wrong) return result(10, "에이스가 쓰지 않는 능력치");
-      return soon ? result(68, `5배틀 지속, ${danger.wave}웨이브 대비`) : result(26, "5배틀만 지속");
+      const ahead = danger ? danger.wave - wave : Infinity;
+      const main = mainAttack(carry);
+      if (type.stat === (main === STAT.ATK ? STAT.SPATK : STAT.ATK)) return result(10, "에이스가 쓰지 않는 능력치");
+      if (type.stat === STAT_ACC && !attacks(carry).some((m) => m.accuracy > 0 && m.accuracy <= 90)) return result(8, "에이스 기술은 이미 잘 맞음");
+      const left = ctx.boostLeft?.(id, type.stat) ?? 0;
+      if (left >= Math.min(ahead, 4)) return result(12, `같은 효과가 ${left}배틀 남아 있음`);
+      if (ahead > 5) return result(26, "5배틀만 지속");
+      const worth = id === "DIRE_HIT" ? 64 : { [main]: 70, [STAT.SPD]: 60, [STAT_ACC]: 52 }[type.stat] ?? 50;
+      return result(worth, `5배틀 지속, ${danger.wave}웨이브 대비`);
     }
     if (id === "PP_UP" || id === "PP_MAX") return result((id === "PP_UP" ? 44 : 58) - (forCarry ? 0 : 20), "주력 기술 최대 PP 증가");
     if (id?.startsWith("TM_")) {
@@ -612,14 +638,29 @@
       return rateMoves(usable.flatMap((p) => ctx.learnable(p).map((m) => [p, planMove(p, m)])), carry, result, true);
     }
     if (id === "BERRY") {
-      const held = ctx.berriesOf?.(target) ?? 0;
-      return result(BASE.BERRY[endless ? 1 : 0] - held * 5, held ? `위급할 때 자동 발동 (이미 열매 ${held}개 보유)` : BASE.BERRY[2]);
+      const [best] = (usable ?? [carry]).map((p) => {
+        const held = ctx.berriesOf?.(p) ?? 0;
+        return { p, held, score: BASE.BERRY[endless ? 1 : 0] - held * 5 - (p === carry ? 0 : 12) };
+      }).sort((a, b) => b.score - a.score);
+      return result(best.score, best.held ? `위급할 때 자동 발동 (이미 열매 ${best.held}개 보유)` : BASE.BERRY[2], best.p);
+    }
+    if (id === "MINT" && type.nature !== void 0 && carry.getNature) {
+      if (!forCarry) return result(8, "에이스는 이미 이 성격");
+      const main = mainAttack(carry);
+      const gain = natureValue(type.nature, main) - natureValue(carry.getNature(), main);
+      if (gain <= 0) return result(6, "에이스의 지금 성격보다 나은 점이 없음", null);
+      return result((endless ? 58 : 42) + Math.min(gain, 3) * 6, "에이스에게 더 잘 맞는 성격");
+    }
+    if (id === "SOUL_DEW" && usable) {
+      const who = isNeutral(carry) || !usable.includes(carry) ? findCarry(usable.filter((p) => !isNeutral(p))) : carry;
+      if (!who) return result(4, "성격 보정이 없는 포켓몬뿐이라 효과 없음", null);
+      return result(BASE.SOUL_DEW[endless ? 1 : 0] - (who === carry ? 0 : 24), BASE.SOUL_DEW[2], who);
     }
     const base = BASE[id];
     if (!base) return result(35, "평가 자료 없음");
     let score = base[endless ? 1 : 0];
     if (id === "WIDE_LENS" && attacks(carry).some((m) => m.accuracy > 0 && m.accuracy <= 85)) score += 16;
-    if (id === "SHELL_BELL" || id === "LEFTOVERS" || id === "SOUL_DEW" || id === "SCOPE_LENS") score -= forCarry ? 0 : 18;
+    if (id === "SHELL_BELL" || id === "LEFTOVERS" || id === "SCOPE_LENS") score -= forCarry ? 0 : 18;
     return result(score, base[2]);
   }
   function planPurchases(shop, ctx) {
@@ -657,9 +698,12 @@
     const kept = best && covered(best) ? plan.filter((p) => p.target !== best.target) : plan;
     return { rewards: sort([...rewards]), plan: kept, left: wallet - kept.reduce((sum, p) => sum + p.cost, 0) };
   }
-  function rerollAdvice(best, cost, money2) {
+  function rerollAdvice(best, cost, money2, closing = false) {
     if (!(cost >= 0)) return null;
     if (cost > money2) return { reroll: false, text: "리롤할 돈이 부족합니다." };
+    if (closing && best < 60 && cost <= money2 * 0.4) {
+      return { reroll: true, text: `클리어하면 돈은 쓸 곳이 없습니다. 부활 비용만 남기고 리롤(₽${cost.toLocaleString("en-US")})하세요.` };
+    }
     if (best < 50 && cost <= money2 * 0.1) return { reroll: true, text: `좋은 보상이 없고 돈은 넉넉합니다. 리롤(₽${cost.toLocaleString("en-US")})하세요.` };
     if (best < 50 && cost <= money2 * 0.25) return { reroll: true, text: `좋은 보상이 없습니다. 리롤(₽${cost.toLocaleString("en-US")})을 고려하세요.` };
     return { reroll: false, text: best < 50 ? "보상이 아쉽지만 리롤 비용이 소지금에 비해 큽니다." : "리롤하지 않아도 됩니다." };
@@ -675,12 +719,13 @@
       party,
       wave,
       move,
-      learnable: (p) => p.getLearnableLevelMoves().map(([, id]) => move(id)).filter(Boolean),
+      learnable: (p) => p.getLearnableLevelMoves().map(([, id]) => move(id)).filter((m) => m && !m.isUnimplemented),
       carry: findCarry(party),
       endless: endlessMode(scene.gameMode),
       danger: nextDanger(scene.gameMode, wave),
       wallet: scene.money,
       money: (multiplier) => scene.getWaveMoneyAmount(multiplier),
+      boostLeft: (id, stat) => scene.modifiers.find((m) => m.type?.id === id && m.stat === stat)?.getBattleCount?.() ?? 0,
       berriesOf: (p) => scene.modifiers.filter((m) => m.type?.id === "BERRY" && m.pokemonId === p?.id).reduce((n, m) => n + m.getStackCount(), 0),
       stackOf: (id) => {
         const m = scene.modifiers.find((x) => x.type?.id === id);
@@ -703,7 +748,7 @@
       rewards,
       plan,
       carry: name(ctx.carry),
-      reroll: rerollAdvice(rewards[0]?.score ?? 0, handler?.rerollCost ?? -1, ctx.wallet)
+      reroll: rerollAdvice(rewards[0]?.score ?? 0, handler?.rerollCost ?? -1, ctx.wallet, !ctx.endless && scene.gameMode.isClassic && ctx.wave >= 190)
     };
   }
   function adviseLearn(scene) {
@@ -761,6 +806,8 @@
     const hit = pokemon.turnData?.attacksReceived?.[0];
     const faint = { name: pokemon.getNameToRender(), level: pokemon.level };
     const source = hit && scene.getEnemyParty().find((e) => e.id === hit.sourceId);
+    const ally = !source && hit && scene.getPlayerParty().find((p) => p.id === hit.sourceId);
+    if (ally) faint.ally = ally.getNameToRender();
     if (source) {
       faint.foe = source.getNameToRender();
       faint.foeLevel = source.level;
@@ -773,6 +820,7 @@
     let run = null;
     let battle = null;
     let faintsSeen = 0;
+    let recorded = /* @__PURE__ */ new Set();
     let shopPhase = null;
     let overPhase = null;
     let dirty = false;
@@ -814,6 +862,15 @@
       const history = scene.currentBattle.playerFaintsHistory ?? [];
       for (; faintsSeen < history.length; faintsSeen++) {
         waveOf(wave).faints.push(describeFaint(scene, history[faintsSeen].pokemon));
+        recorded.add(history[faintsSeen].pokemon.id);
+        dirty = true;
+      }
+    }
+    function readSilentFaints(scene, wave) {
+      for (const p of scene.getPlayerParty()) {
+        if (p.hp > 0 || recorded.has(p.id)) continue;
+        recorded.add(p.id);
+        waveOf(wave).faints.push({ name: p.getNameToRender(), level: p.level, event: Boolean(waveOf(wave).event) });
         dirty = true;
       }
     }
@@ -890,14 +947,17 @@
         begin(scene, wave);
         battle = current;
         faintsSeen = 0;
+        recorded = new Set(scene.getPlayerParty().filter((p) => p.hp <= 0).map((p) => p.id));
         const entry2 = waveOf(wave);
         entry2.faints = [];
         entry2.trainer = current.battleType === BATTLE_TRAINER ? current.trainer?.getName(0, true) : void 0;
+        if (phaseName === "MysteryEncounterPhase") entry2.before = scene.money;
         entry2.event = current.battleType !== BATTLE_WILD && current.battleType !== BATTLE_TRAINER;
         dirty = true;
       }
       const entry = waveOf(wave);
       readFaints(scene, wave);
+      if (phaseName === "CommandPhase" || phaseName === "SelectModifierPhase") readSilentFaints(scene, wave);
       if (phaseName === "CommandPhase") {
         if (run.result === "loss") {
           if (run.losses.at(-1)?.wave === wave) run.retries++;
@@ -920,6 +980,8 @@
       }
       if (phaseName === "SelectModifierPhase" && phase !== shopPhase && phase.typeOptions) {
         shopPhase = phase;
+        if (entry.before > scene.money) entry.paid = entry.before - scene.money;
+        delete entry.before;
         watchShop(scene, phase, entry);
         const advice = adviseShop(scene);
         if (advice) noteShop(entry.shop, scene, advice);
@@ -1015,6 +1077,12 @@
     for (const i of items) count.set(i, (count.get(i) ?? 0) + 1);
     return [...count].sort((a, b) => b[1] - a[1])[0] ?? [null, 0];
   }
+  function josa(word, withFinal, without) {
+    const code = String(word).charCodeAt(String(word).length - 1) - 44032;
+    if (code < 0 || code > 11171) return `${word}${withFinal}(${without})`;
+    const final = code % 28;
+    return word + (final && !(without === "로" && final === 8) ? withFinal : without);
+  }
   var decade = (wave) => Math.floor((wave - 1) / 10) * 10 + 1;
   var money = (v) => `₽${v.toLocaleString("en-US")}`;
   function allFaints(run) {
@@ -1039,7 +1107,7 @@
     for (const f of faints) {
       const member = run.party.find((p) => p.name === f.name);
       if (!member || !(f.type in TYPE_NAMES) || effectiveness(f.type, member.types) < 4) continue;
-      out.push(["bad", `${f.name}(${typeNames(member.types)})은 ${TYPE_NAMES[f.type]} 타입에 4배 약점인데 ${f.foe ? `${f.foe}의 ` : ""}${f.move}에 쓰러졌습니다.`]);
+      out.push(["bad", `${f.name}(${typeNames(member.types)}): ${TYPE_NAMES[f.type]} 타입에 4배 약점인데 ${f.foe ? `${f.foe}의 ` : ""}${f.move}에 쓰러졌습니다.`]);
     }
     const spliced = Object.entries(run.waves).map(([w, e]) => ({ wave: Number(w), ...e.shop })).filter((s) => s.wave < loss.wave && loss.wave - s.wave <= 5 && (s.fusion || s.picked?.id === "DNA_SPLICERS" || s.picked?.name === "유전자쐐기")).at(-1);
     if (spliced) {
@@ -1049,7 +1117,7 @@
       out.push(["tip", "융합 전에 융합 탭에서 결과 타입과 4배 약점을 확인하고, 큰 전투 직전은 피하세요. 줄어든 자리는 바로 포획으로 채우는 것이 좋습니다."]);
     }
     if (carry && faints.length >= 3 && faints[0].name === carry.name) {
-      out.push(["bad", `에이스 ${carry.name}이(가) 가장 먼저 쓰러진 뒤 나머지 ${faints.length - 1}마리도 버티지 못했습니다.`]);
+      out.push(["bad", `에이스 ${josa(carry.name, "이", "가")} 가장 먼저 쓰러진 뒤 나머지 ${faints.length - 1}마리도 버티지 못했습니다.`]);
       out.push(["tip", "에이스가 불리한 상대가 나오면 교체하고, 에이스의 약점을 받아낼 두 번째 주력을 키워 보세요."]);
     }
     const [foe, kills] = top(faints.map((f) => f.foe).filter(Boolean));
@@ -1066,21 +1134,29 @@
     if (loss) reviewLoss(run, loss, out);
     const typed = faints.filter((f) => f.type in TYPE_NAMES);
     const [type, hits] = top(typed.map((f) => f.type));
-    if (hits >= 2) {
+    if (hits >= (run.result === "win" ? 3 : 2)) {
       const weak = run.party.filter((p) => effectiveness(type, p.types) > 1).length;
       out.push(["bad", `${TYPE_NAMES[type]} 타입 기술에 ${hits}번 쓰러졌습니다.${weak ? ` 마지막 파티에서 ${weak}마리가 이 타입에 약합니다.` : ""}`]);
       const safe = run.party.filter((p) => effectiveness(type, p.types) < 1);
-      out.push(["tip", safe.length ? `${TYPE_NAMES[type]} 타입 공격에는 반감·무효인 ${names(safe)}(으)로 교체해 받아 보세요.` : `${TYPE_NAMES[type]} 타입을 반감하거나 무효로 하는 멤버를 넣어 보세요.`]);
+      out.push(["tip", safe.length ? `${TYPE_NAMES[type]} 타입 공격에는 반감·무효인 ${josa(names(safe), "으로", "로")} 교체해 받아 보세요.` : `${TYPE_NAMES[type]} 타입을 반감하거나 무효로 하는 멤버를 넣어 보세요.`]);
     }
     const [victim, times] = top(faints.map((f) => f.name));
-    if (times >= 3) out.push(["bad", `${victim}이(가) ${times}번으로 가장 많이 쓰러졌습니다. 일찍 교체하거나 회복 도구를 몰아주세요.`]);
+    if (times >= 3 && times >= recorded * 0.03) out.push(["bad", `${josa(victim, "이", "가")} ${times}번으로 가장 많이 쓰러졌습니다. 일찍 교체하거나 회복 도구를 몰아주세요.`]);
     const [start, cluster] = top(faints.map((f) => decade(f.wave)));
-    if (cluster >= 3) {
-      const waves = new Set(faints.filter((f) => decade(f.wave) === start).map((f) => f.wave));
+    const waves = new Set(faints.filter((f) => decade(f.wave) === start).map((f) => f.wave));
+    if (cluster >= 3 && !(waves.size === 1 && !waves.has(loss?.wave))) {
       const hard = run.mode === "classic" && CLASSIC_WAVES.find((w) => waves.size === 1 ? waves.has(w.wave) : w.hard && decade(w.wave) === start);
       out.push(["bad", `${start}~${start + 9}웨이브에서 ${cluster}번 쓰러졌습니다.${hard ? ` ${hard.wave}웨이브 ${hard.name} 구간입니다.` : ""}`]);
       if (hard) out.push(["tip", `${hard.wave}웨이브 직전 상점에서 회복과 능력치 강화 도구를 챙기세요.`]);
     }
+    const risky = Object.entries(run.waves).filter(([w, e]) => e.faints.length >= 2 && Number(w) !== loss?.wave).sort((a, b) => b[1].faints.length - a[1].faints.length)[0];
+    if (risky) {
+      const [wave, { faints: fallen, foes, trainer }] = risky;
+      const killer = top(fallen.map((f) => f.foe).filter(Boolean))[0] ?? trainer ?? foes[0];
+      out.push(["bad", `가장 위험했던 전투는 ${wave}웨이브${killer ? `의 ${killer}` : ""}입니다. ${fallen.length}마리(${names(fallen)})가 쓰러졌습니다.`]);
+    }
+    const slow = Object.entries(run.waves).filter(([w, e]) => !e.trainer && e.turns >= 8 && e.foes.length && w !== risky?.[0]).sort((a, b) => b[1].turns - a[1].turns)[0];
+    if (slow) out.push(["tip", `${slow[0]}웨이브 ${slow[1].foes[0]}에게 ${slow[1].turns}턴이 걸렸습니다. 이런 상대에게 통하는 공격 타입을 하나 더 갖추면 PP와 체력을 아낄 수 있습니다.`]);
     const shop = shopStats(run);
     for (const m of shop.misses.slice(0, 3)) {
       out.push(["bad", `${m.wave}웨이브 보상: ${m.picked.name}(${m.picked.score}점) 대신 ${m.best.name}(${m.best.score}점)이 있었습니다.`]);
@@ -1088,9 +1164,12 @@
     if (shop.weakOffers >= 10 && shop.rerolls <= shop.weakOffers / 10 && run.unit && run.money >= run.unit * 6) {
       out.push(["bad", `50점 이상의 보상이 없던 상점이 ${shop.weakOffers}번이었는데 리롤은 ${shop.rerolls}번뿐이었습니다. 돈이 넉넉할 때는 리롤로 좋은 도구를 노리세요.`]);
     }
+    const ignored = Object.values(run.waves).filter((e) => e.shop?.advised && !e.shop.rerolls);
+    const peak = Math.max(0, ...Object.values(run.waves).map((e) => e.shop?.money ?? 0));
+    if (ignored.length >= 10) out.push([run.result === "win" ? "tip" : "bad", `리롤을 권한 상점 ${ignored.length}번에서 리롤하지 않았습니다. 소지금은 최고 ${money(peak)}까지 쌓였으니, 중반부터 나눠 쓰면 더 안정적입니다.`]);
     if (shop.unrevived.length) {
-      const waves = shop.unrevived.map((s) => s.wave);
-      out.push(["bad", `기절한 포켓몬을 살릴 돈이 있었는데 그대로 넘어간 적이 ${waves.length}번 있습니다(${waves.slice(0, 5).join("·")}${waves.length > 5 ? " 등" : ""}웨이브).`]);
+      const waves2 = shop.unrevived.map((s) => s.wave);
+      out.push(["bad", `기절한 포켓몬을 살릴 돈이 있었는데 그대로 넘어간 적이 ${waves2.length}번 있습니다(${waves2.slice(0, 5).join("·")}${waves2.length > 5 ? " 등" : ""}웨이브).`]);
     }
     if (shop.total >= 5 && shop.followed / shop.total >= 0.7) out.push(["good", `보상 ${shop.total}번 중 ${shop.followed}번 가장 높은 점수의 보상을 골랐습니다.`]);
     if (run.result === "loss") {
@@ -1154,7 +1233,7 @@
     <h3>유료 상점</h3>
     ${data.plan.map((p) => `<div class="line"><b>${esc(p.name)}</b>${to(p.target)} <span class="muted">${esc(p.reason)}</span><span class="end">${won(p.cost)}</span></div>`).join("") || `<p>지금 꼭 살 것은 없습니다. 돈을 아끼세요.</p>`}
     ${data.plan.length ? `<p class="warn">보상을 고르면 상점이 닫힙니다. 유료 물건을 먼저 사세요.</p>` : ""}
-    <p class="muted">에이스는 레벨이 가장 높은 ${esc(data.carry)} 기준입니다. 점수는 공략의 우선순위에 웨이브와 파티 상태를 더한 참고값입니다.</p>`;
+    <p class="muted">에이스는 레벨과 능력치가 가장 높은 ${esc(data.carry)} 기준입니다. 점수는 공략의 우선순위에 웨이브와 파티 상태를 더한 참고값입니다.</p>`;
   }
   var tipList = (tips) => tips.map(([kind, text]) => `<div class="row"><span class="src ${kind}">${kind === "game" ? "게임 확인" : "커뮤니티"}</span> ${esc(text)}</div>`).join("");
   function stagesView(stages, wave) {
@@ -1258,7 +1337,8 @@
     const picked = e.shop?.picked;
     return `<div class="row"><div class="line"><b>${wave}</b> ${esc(e.trainer ?? (e.event ? "이벤트" : e.foes.join(", ") || "-"))}
       <span class="end muted">${e.turns ? `${e.turns}턴` : ""}</span></div>
-    ${e.faints.map((f) => `<div class="warn">${esc(f.name)} 쓰러짐${f.foe ? ` · ${esc(f.foe)}${f.move ? `의 ${esc(f.move)}` : ""}` : ""}</div>`).join("")}
+    ${e.faints.map((f) => `<div class="warn">${esc(f.name)} 쓰러짐${f.foe ? ` · ${esc(f.foe)}${f.move ? `의 ${esc(f.move)}` : ""}` : f.ally ? ` · 아군 ${esc(f.ally)}의 공격` : f.event ? " · 이벤트" : ""}</div>`).join("")}
+    ${e.paid ? `<div class="muted">이벤트에서 ${won(e.paid)} 사용</div>` : ""}
     ${e.shop?.options.length && !picked ? `<div class="muted">보상을 고르지 않음</div>` : ""}
     ${picked ? `<div class="muted">보상 ${esc(picked.name)}${e.shop.rerolls ? ` · 리롤 ${e.shop.rerolls}번` : ""}</div>` : ""}
     ${e.shop?.fusion ? `<div class="muted">융합 ${esc(e.shop.fusion.base)} ← ${esc(e.shop.fusion.material)} ${badges(e.shop.fusion.after)}</div>` : ""}
